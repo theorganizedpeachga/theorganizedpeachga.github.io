@@ -441,7 +441,8 @@ function dayRouteForm(date){
       '<span role="status" data-route-location-status></span>'+
       '<label>Departure time (optional)<input name="departure" type="time"></label>'+
       '<label>Home or final address (optional)<input name="finish" maxlength="300" placeholder="Where the route should end"></label>'+
-      '<label>Add a stop by typing or dictating (optional)<input name="stopCommand" maxlength="350" placeholder="Peach, add a stop at Walmart on my way home"></label>',
+      '<label>Add a stop by typing or dictating (optional)<input name="stopCommand" maxlength="350" placeholder="Peach, on the 13th I need to add a stop to see Cole"></label>'+
+      '<label>Extra stop address (optional)<input name="stopAddress" maxlength="300" placeholder="Address for a named stop"></label>',
       'Show route stops')+'<div id="day-route-results" aria-live="polite"></div></details>';
 }
 function dayRouteStops(date){
@@ -555,23 +556,80 @@ document.addEventListener('input',event=>{
   if(event.target.matches('[data-drive-minutes],[data-visit-minutes]'))
     updateRouteEstimate($('day-route-results'));
 });
+function nextRouteDate(day,anchor){
+  if(!Number.isInteger(day)||day<1||day>31)return '';
+  const base=new Date(anchor+'T12:00:00');
+  for(let offset=0;offset<3;offset++){
+    const month=new Date(base.getFullYear(),base.getMonth()+offset,1,12);
+    const candidate=new Date(month.getFullYear(),month.getMonth(),day,12);
+    if(candidate.getMonth()===month.getMonth()&&candidate>=base)return dateKey(candidate);
+  }
+  return '';
+}
+function datedRouteStop(command,anchor){
+  const match=command.match(/^(?:peach[\s,:]+)?on\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?[\s,]+(?:i\s+need\s+to\s+)?add\s+(?:a\s+)?stop\s+to\s+see\s+(.+)$/i);
+  if(!match)return null;
+  const name=match[2].replace(/[,.!?]+$/,'').replace(/[\s,]+add (?:this|it|that) to my day$/i,'').trim();
+  return {name:'See '+name,person:name,date:nextRouteDate(Number(match[1]),anchor)};
+}
+function knownStopAddress(stop){
+  const names=[stop.name.toLowerCase(),stop.person.toLowerCase()];
+  const addresses=new Set([...s.events,...s.lists.filter(item=>item.visit)]
+    .filter(item=>names.includes(item.name.trim().toLowerCase())&&item.location?.trim())
+    .map(item=>item.location.trim()));
+  return addresses.size===1?[...addresses][0]:'';
+}
+function saveDatedRouteStop(button){
+  const {routeStopName:name,routeStopDate:date,routeStopLocation:location}=button.dataset;
+  if(s.events.some(event=>event.name.toLowerCase()===name.toLowerCase()&&event.date===date&&event.location===location)){
+    button.textContent='Already on Calendar';
+    button.disabled=true;
+    return;
+  }
+  const events=[...s.events,{name,date,location,category:'Event',time:'',notes:''}];
+  try{localStorage.setItem('peach-web-test',JSON.stringify({...s,events}));}
+  catch{button.textContent='Could not save. Try again';return;}
+  s.events=events;
+  button.textContent='Saved to Calendar';
+  button.disabled=true;
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-route-stop-name]');
+  if(button)saveDatedRouteStop(button);
+});
 function showDayRoute(fields){
   const output=$('day-route-results');
-  const stops=dayRouteStops(fields.date);
   const command=fields.stopCommand.trim();
-  const extra=command?routeStopCommand(command):'';
-  if(command&&!extra){output.textContent='Try saying “Peach, add a stop at Walmart on my way home.”';return;}
+  const dated=datedRouteStop(command,fields.date);
+  if(dated&&(!dated.date||!dated.person)){
+    output.textContent='Enter a valid day and the name of the stop.';
+    return;
+  }
+  const date=dated?.date||fields.date;
+  const stops=dayRouteStops(date);
+  const extra=dated?(fields.stopAddress.trim()||knownStopAddress(dated)):routeStopCommand(command);
+  if(dated){
+    output.closest('details').querySelector('[name="date"]').value=date;
+    if(!extra){
+      output.textContent=dated.name+' on '+pretty(date)+'. Enter the extra stop address, then show the route again.';
+      return;
+    }
+  }else if(command&&!extra){output.textContent='Try saying “Peach, add a stop at Walmart on my way home.”';return;}
   const finish=fields.finish.trim();
   if(extra&&/way home[.!?]?$/i.test(command)&&!finish){
     output.textContent='Enter a home or final address to place that stop before it.';
     return;
   }
-  if(extra)stops.push({name:'Extra stop',location:extra});
+  const newStop=dated&&!stops.some(stop=>stop.name.toLowerCase()===dated.name.toLowerCase()&&stop.location===extra);
+  if(extra&&(!dated||newStop))stops.push({name:dated?.name||'Extra stop',location:extra});
   if(!stops.length){output.textContent='No events or visits with a location on this date.';return;}
   if(finish)stops.push({name:'Final stop',location:finish,minutes:0});
   const links=dayRouteLinks(fields.start.trim(),stops);
   output.dataset.departure=fields.departure;
-  output.innerHTML=(links.length?'<p>'+links.map((url,index)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+
+  output.innerHTML='<p><strong>Route for '+pretty(date)+'</strong></p>'+
+    (newStop?'<button type="button" data-route-stop-name="'+esc(dated.name)+'" data-route-stop-date="'+esc(date)+
+      '" data-route-stop-location="'+esc(extra)+'">Save '+esc(dated.name)+' to Calendar</button>':'')+
+    (links.length?'<p>'+links.map((url,index)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+
       (links.length===1?'Open route in Google Maps':'Open route part '+(index+1))+'</a>').join(' · ')+'</p>':
       '<p>One of these addresses is too long for a route link. Try a shorter address or venue name.</p>')+
     '<p>Enter the drive times from Maps to estimate your day.</p><p role="status" data-route-total></p>'+
