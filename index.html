@@ -226,8 +226,8 @@ function timedCalendarOverlap(candidate,existing){
 function overlapsPeachCalendar(entry){
   return !!entry.time&&calendarEventEntries(entry.date.slice(0,7)).some(item=>timedCalendarOverlap(entry,item));
 }
-function peachImportPreviewRows(entries){
-  const seen=new Set(Object.entries(peachImportTabs).flatMap(([kind,tab])=>activePlannerItems(s[tab]||[]).map(value=>peachImportKey(kind,value))));
+function peachImportPreviewRows(entries,archiveBills=false){
+  const seen=new Set(Object.entries(peachImportTabs).filter(([kind])=>!archiveBills||kind!=='bill').flatMap(([kind,tab])=>activePlannerItems(s[tab]||[]).map(value=>peachImportKey(kind,value))));
   const batch=[];
   return entries.map(row=>{
     const key=peachImportKey(row.kind,row.value);
@@ -238,8 +238,36 @@ function peachImportPreviewRows(entries){
     return {...row,duplicate,overlap};
   });
 }
+function canArchiveCurrentBills(entries){
+  return !!entries?.length&&entries.every(x=>x.kind==='bill')&&activePlannerItems(s.bills).length>0;
+}
+function paintPeachImportPreview(target,preview){
+  const canArchive=canArchiveCurrentBills(preview.entries);
+  preview.archiveBills=canArchive&&!!preview.archiveBills;
+  const rows=peachImportPreviewRows(preview.entries,preview.archiveBills);
+  preview.rows=rows;
+  target.innerHTML=(canArchive?'<label><input type="checkbox" id="peach-import-archive-test" '+(preview.archiveBills?'checked':'')+'> Archive existing bills (only if they’re all test entries)</label><p class="muted">Leaves other sections alone. Archived bills can be restored from Recently removed.</p>':'')+
+    '<fieldset><legend>Review entries</legend>'+rows.map(({kind,value,duplicate,overlap},index)=>{
+      const detail=kind==='bill'?[money(value.amount),value.repeat]:kind==='event'?[value.category,value.time,value.person,value.location]:kind==='planned_payment'?[money(value.amount),'Not paid']:[value.person];
+      return '<div><label><input type="checkbox" data-peach-import-row="'+index+'" '+(duplicate?'disabled':preview.omitted.has(index)?'':'checked')+
+        '> <strong>'+esc(value.name)+'</strong> · '+esc([peachImportNames[kind],pretty(value.date),...detail].filter(Boolean).join(' · '))+
+        (duplicate?' · Duplicate skipped':overlap?' · ⚠ Time overlaps another calendar event':'')+'</label></div>';
+    }).join('')+'</fieldset><button type="button" id="peach-import-save">Import selected entries</button><p role="status" id="peach-import-status"></p>';
+}
 document.addEventListener('change',async event=>{
   const input=event.target;
+  const preview=peachImportPreview;
+  if(input.id==='peach-import-archive-test'&&preview?.input.isConnected){
+    preview.archiveBills=input.checked;
+    paintPeachImportPreview($('peach-import-preview'),preview);
+    $('peach-import-archive-test')?.focus();
+    return;
+  }
+  if(input.hasAttribute('data-peach-import-row')&&preview?.input.isConnected){
+    const index=Number(input.dataset.peachImportRow);
+    if(input.checked)preview.omitted.delete(index);else preview.omitted.add(index);
+    return;
+  }
   if(input.id!=='peach-import-file')return;
   const target=$('peach-import-preview');
   const file=input.files[0];
@@ -250,14 +278,9 @@ document.addEventListener('change',async event=>{
     if(file.size>256000)throw new Error('Choose a Peach import file under 256 KB.');
     const raw=await file.text();
     if(!input.isConnected||input.files[0]!==file)return;
-    const rows=peachImportPreviewRows(peachImportEntries(raw));
-    peachImportPreview={input,rows};
-    target.innerHTML='<fieldset><legend>Review entries</legend>'+rows.map(({kind,value,duplicate,overlap},index)=>{
-      const detail=kind==='bill'?[money(value.amount),value.repeat]:kind==='event'?[value.category,value.time,value.person,value.location]:kind==='planned_payment'?[money(value.amount),'Not paid']:[value.person];
-      return '<div><label><input type="checkbox" data-peach-import-row="'+index+'" '+(duplicate?'disabled':'checked')+
-        '> <strong>'+esc(value.name)+'</strong> · '+esc([peachImportNames[kind],pretty(value.date),...detail].filter(Boolean).join(' · '))+
-        (duplicate?' · Duplicate skipped':overlap?' · ⚠ Time overlaps another calendar event':'')+'</label></div>';
-    }).join('')+'</fieldset><button type="button" id="peach-import-save">Import selected entries</button><p role="status" id="peach-import-status"></p>';
+    const entries=peachImportEntries(raw);
+    peachImportPreview={input,entries,archiveBills:false,rows:[],omitted:new Set()};
+    paintPeachImportPreview(target,peachImportPreview);
   }catch(error){
     if(input.isConnected&&input.files[0]===file)target.textContent=error instanceof SyntaxError?'This file is not valid JSON.':error.message;
   }
@@ -269,16 +292,19 @@ document.addEventListener('click',event=>{
   const selected=[...panel.querySelectorAll('[data-peach-import-row]:checked:not(:disabled)')]
     .map(box=>peachImportPreview.rows[Number(box.dataset.peachImportRow)]);
   if(!selected.length){status.textContent='Select at least one new entry.';return;}
-  const pending={...s,bills:[...s.bills],events:[...s.events],care:[...s.care],datedPaymentPlans:[...(s.datedPaymentPlans||[])]};
-  const rows=peachImportPreviewRows(selected).filter(row=>!row.duplicate);
+  const archiveBills=peachImportPreview.archiveBills&&canArchiveCurrentBills(peachImportPreview.entries);
+  const rows=peachImportPreviewRows(selected,archiveBills).filter(row=>!row.duplicate);
   if(!rows.length){status.textContent='Those entries are already in Peach.';return;}
   if(rows.some(row=>row.overlap)&&!confirm('A selected appointment or event overlaps another calendar entry. Add it anyway?'))return;
+  const oldBills=archiveBills?new Set(activePlannerItems(s.bills)):new Set();
+  if(oldBills.size&&!confirm('Archive all '+oldBills.size+' current bills as test entries and import '+rows.length+' selected bills? Do this only if no real bills are already on the list. Your other planner sections stay as they are.'))return;
+  const pending={...s,bills:s.bills.map(bill=>oldBills.has(bill)?{...bill,removed:'removed'}:bill),events:[...s.events],care:[...s.care],datedPaymentPlans:[...(s.datedPaymentPlans||[])]};
   for(const {kind,value} of rows)pending[peachImportTabs[kind]].push(kind==='bill'?{...value,uid:crypto.randomUUID()}:value);
   try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}
   catch{status.textContent='Peach could not save your entries. Free up device storage and try again.';return;}
   s=pending;
   peachImportPreview=null;
-  peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.')+(rows.some(row=>row.kind==='planned_payment')?' Planned payments are in Calendar and Money → Bills. No payments were recorded.':'');
+  peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.')+(rows.some(row=>row.kind==='planned_payment')?' Planned payments are in Calendar and Money → Bills. No payments were recorded.':'')+(oldBills.size?' Archived '+oldBills.size+' earlier bill'+(oldBills.size===1?'':'s')+'.':'');
   render();
 });
 function home(){return todayAtAGlance()+familyDayView()+calendarCountdowns()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
