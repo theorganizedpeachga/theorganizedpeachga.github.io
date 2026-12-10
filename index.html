@@ -1823,7 +1823,7 @@ function choreFields(item={}){
     choreEstimateField(item.estimateMinutes)+choreRewardField(item.rewardCents)+customChoreRewardField(item.rewardText);
 }
 const livingRoomChores=['Dust','Sweep','Mop','Vacuum','Clean baseboards','Clean window sills','Clean door','Clean windows'];
-let chorePickerDate='',chorePickerPerson='';
+let chorePickerDate='',chorePickerPerson='',roomPickNotice='';
 const kitchenChores=['Wash dishes','Wipe counters','Sweep','Mop','Take out trash'];
 const choreFrequencies=['Daily','Weekly','Monthly'];
 function rotationOccurrence(rule,date){
@@ -2075,50 +2075,58 @@ function roomChoreChecklist(){
   }
   const checklist=[...groups].map(([key,{room,choices}],roomIndex)=>{
     const available=choices.filter(c=>!assigned.has(c.id));
-    const first=available.some(c=>c.id===draft.first[key])?draft.first[key]:'';
     return '<fieldset class="room-checklist"><legend>'+esc(room)+'</legend>'+
-      (available.length?'<label>First in '+esc(room)+' <select id="room-first-'+roomIndex+'" data-room-first="'+esc(key)+'" '+(!person?'disabled':'')+'>'+
-        '<option value="">No preference</option>'+available.map(c=>'<option value="'+esc(c.id)+'" '+(c.id===first?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></label>':'')+
+      (available.length?'<label>Pick now in '+esc(room)+' <select id="room-first-'+roomIndex+'" data-room-first="'+esc(key)+'" '+(!person?'disabled':'')+'>'+
+        '<option value="">Choose an available chore</option>'+available.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join('')+'</select></label>':'')+
       choices.map(choice=>{
         const chores=assigned.get(choice.id);
-        const checked=chores||draft.checked.includes(choice.id)||choice.id===first;
+        const checked=chores||draft.checked.includes(choice.id);
         return '<label><input type="checkbox" data-room-chore-pick name="choices" value="'+esc(choice.id)+'" '+(checked?'checked ':'')+
           (chores||!person?'disabled ':'')+'> <span>'+esc([choice.name,choreEstimateLabel(choice.estimateMinutes)].filter(Boolean).join(' · '))+
-          (choice.id===first?'<small><strong>Picked first</strong></small>':'')+
-          (chores?chores.map(chore=>'<small>'+esc((chore.person||'Unassigned')+' · '+pretty(chore.date)+(chore.done?' · Done':''))+'</small>').join(''):'')+'</span></label>';
+          (chores?chores.map(chore=>'<small>'+esc((chore.person?(chore.pickedFirst?'Picked by ':'Assigned to ')+chore.person:'Already on the chart')+' · '+pretty(chore.date)+(chore.done?' · Done':''))+'</small>').join(''):'')+'</span></label>';
       }).join('')+'</fieldset>';
   }).join('');
   return '<section aria-labelledby="room-chore-heading"><h3 id="room-chore-heading">Weekly room checklist</h3>'+
-    '<p class="muted">Choose who’s planning, then pick what they want to do first in each room. Picks stay a draft until you assign them.</p>'+
+    '<p class="muted">Choose a person, then use “Pick now” to put a chore on their list right away. Already taken chores are locked for the week. For manual assignments, check the remaining chores and tap Assign selected chores.</p>'+
+    '<p id="room-pick-status" role="status" tabindex="-1">'+esc(roomPickNotice)+'</p><p><a href="#family-chore-lists">Go to personal lists</a></p>'+
     form('assign-room-chores','<label>Do these chores on<input id="room-chore-date" name="date" type="date" required value="'+esc(date)+'"></label>'+
       '<p class="muted">Week of '+pretty(from)+' – '+pretty(to)+'</p>'+
-      assignmentPersonField(person,'Who will do them?',true,'room-chore-person')+checklist,'Assign selected chores')+
+      assignmentPersonField(person,'Pick or assign for',true,'room-chore-person')+checklist,'Assign selected chores')+
     '<details class="item"><summary>＋ Add a room or checklist chore</summary>'+
       form('add-room-chore','<label>Room<input name="room" list="chore-room-names" maxlength="100" required></label>'+
         '<datalist id="chore-room-names">'+[...groups.values()].map(group=>'<option value="'+esc(group.room)+'"></option>').join('')+'</datalist>'+
         '<label>Chore<input name="name" maxlength="160" required></label>'+choreEstimateField()+choreRewardField()+customChoreRewardField(),'Add to room checklist')+'</details></section>';
 }
-function assignRoomChores(fields,selected){
+function assignRoomChores(fields,selected,picked=false){
   const enteredName=fields.person.trim();
   if(!enteredName||!fields.date)return alert('Choose a person and a day for these chores.');
   const taken=new Set(choresInWeek(fields.date).map(({item})=>item.roomChoreId));
-  const draft=roomPickDraft(enteredName,fields.date);
-  const preferred=new Set(Object.values(draft.first));
-  const choices=roomChoreChoices().filter(choice=>selected.includes(choice.id)&&!taken.has(choice.id))
-    .sort((a,b)=>Number(preferred.has(b.id))-Number(preferred.has(a.id)));
-  if(!choices.length)return alert('Check at least one available chore.');
+  const choices=roomChoreChoices().filter(choice=>selected.includes(choice.id)&&!taken.has(choice.id));
+  if(!choices.length){
+    roomPickNotice=picked?'That chore is no longer available. Choose another.':'Check at least one available chore.';
+    render();
+    return false;
+  }
   const person=assignmentPersonChoices().find(name=>householdNameKey(name)===householdNameKey(enteredName))||enteredName;
   if(!householdMembers().includes(person))s.familyMembers=[...householdMembers(),person];
   for(const choice of choices){
     const item={name:choice.name,room:choice.room,roomChoreId:choice.id,person,date:fields.date,time:'',done:false,
-      pickedFirst:preferred.has(choice.id),rewardCents:choice.rewardCents||0,estimateMinutes:choice.estimateMinutes??null,estimateFromTemplate:true,
+      pickedFirst:picked,rewardCents:choice.rewardCents||0,estimateMinutes:choice.estimateMinutes??null,estimateFromTemplate:true,
       rewardText:choice.rewardText||'',rewardFromTemplate:true};
     s.chores.push(item);
     recordChoreActivity(item,'assigned');
   }
-  if(s.roomChoreDrafts)delete s.roomChoreDrafts[roomPickKey(person,fields.date)];
+  if(picked){
+    const draft=roomPickDraft(person,fields.date);
+    const chosen=new Set(choices.map(choice=>choice.id));
+    rememberRoomPick(person,fields.date,draft.checked.filter(id=>!chosen.has(id)),
+      Object.fromEntries(Object.entries(draft.first).filter(([,id])=>!chosen.has(id))));
+  }else if(s.roomChoreDrafts)delete s.roomChoreDrafts[roomPickKey(person,fields.date)];
   chorePickerDate=fields.date;chorePickerPerson=person;s.lastRoomChorePerson=person;
+  const label=choices.length===1?choices[0].name:choices.length+' chores';
+  roomPickNotice=label+' '+(picked?'picked by ':'assigned to ')+person+'.';
   save();
+  return true;
 }
 function addRoomChore(fields){
   const name=fields.name.trim(),room=fields.room.trim();
@@ -2164,7 +2172,9 @@ document.addEventListener('change',event=>{
   if(input.id==='room-chore-date'&&input.value){
     chorePickerDate=input.value;
     chorePickerPerson=input.form.elements.person.value;
+    roomPickNotice='';
   }else if(input.id==='room-chore-person'){
+    roomPickNotice='';
     chorePickerPerson=input.value;
     s.lastRoomChorePerson=input.value;
     save();
@@ -2176,10 +2186,12 @@ document.addEventListener('change',event=>{
     const draft=roomPickDraft(person,date),first={...draft.first};
     const checked=new FormData(formEl).getAll('choices');
     if(input.matches('[data-room-first]')){
-      const room=input.dataset.roomFirst;
-      if(input.value){first[room]=input.value;checked.push(input.value);}
-      else delete first[room];
-    }else if(!input.checked){
+      if(!input.value)return;
+      assignRoomChores({person,date},[input.value],true);
+      ($(input.id)||$('room-pick-status'))?.focus({preventScroll:true});
+      return;
+    }
+    if(!input.checked){
       for(const [room,choice] of Object.entries(first))if(choice===input.value)delete first[room];
     }
     rememberRoomPick(person,date,checked,first);
@@ -2459,7 +2471,7 @@ function choreChartTask({item,index,kind}){
   if(kind==='meal')return cookingChoreCard(item,index,true);
   const detail=esc([pretty(item.date),choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
   return '<article><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
-    '> <span><strong>'+esc(item.name)+'</strong>'+(item.pickedFirst?' <small>· Pick first</small>':'')+(detail?' · '+detail:'')+'</span></label>'+
+    '> <span><strong>'+esc(item.name)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+'</span></label>'+
     choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+form('chore-chart:'+index,choreFields(item),'Save chore')+
     plannerRemoveButton('chores',index)+'</details></article>';
 }
@@ -2467,6 +2479,10 @@ function choreChart(){
   const groups=new Map();
   const date=chorePickerDate||today();
   const range=choreChartRange(date);
+  for(const person of householdMembers()){
+    const key=householdNameKey(person);
+    if(key&&!groups.has(key))groups.set(key,{person,rows:[]});
+  }
   for(const row of householdChoreRows()){
     if(row.item.date&&(row.item.date<range.from||row.item.date>range.to))continue;
     const person=row.item.person?.trim()||'';
@@ -2477,7 +2493,7 @@ function choreChart(){
   const fallback=['#a74973','#277970','#5a56a1','#9b5420','#4d7937','#32698f','#995153'];
   const known=new Set(householdMembers().map(householdNameKey));
   let custom=0;
-  return '<h2>Family chore chart</h2>'+choreChartControls(date,range)+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
+  return '<h2 id="family-chore-lists">Family chore chart</h2><p><a href="#room-chore-heading">Pick or assign room chores</a></p>'+choreChartControls(date,range)+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
     form('chore-chart',choreFields({date}),'Save chore')+'</details>'+
     (groups.size?'':'<p>No chores scheduled in this view.</p>')+
     [...groups.values()].map(({person,rows})=>{
@@ -2486,7 +2502,7 @@ function choreChart(){
       const done=rows.filter(row=>row.item.done).length;
       return '<section class="chore-person" style="--ch-person:'+color+'"><h3 class="chore-person-title">'+
         (person?familyBadge(person):'Unassigned')+'<small>'+done+' of '+rows.length+' done</small></h3><div class="chore-person-rooms">'+
-        choreChartRooms(rows).map(room=>{
+        (rows.length?'':'<p class="muted">No chores picked or assigned in this view.</p>')+choreChartRooms(rows).map(room=>{
           const [bg,line]=choreRoomTone(room.key);
           const open=room.rows.filter(row=>!row.item.done).length;
           return '<section class="chore-room-block" style="--ch-room-bg:'+bg+';--ch-room-line:'+line+'"><h4 class="chore-room-title">'+
