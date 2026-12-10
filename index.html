@@ -1045,6 +1045,11 @@ function medicationFields(item={}){
     input('schedule','How often or when it’s taken','maxlength="160" placeholder="Copy the schedule from the label"')+
     input('fillDate','Last filled (optional)','type="date"')+input('refillDate','Next refill (optional)','type="date"')+
     '<label><input name="refillCalendar" type="checkbox" '+(item.refillCalendar?'checked':'')+'> Show this refill date on Peach’s calendar</label>'+
+    '<details '+(item.refillAlert?'open':'')+'><summary>Reminder to call for a refill</summary>'+
+    '<label><input name="refillAlert" type="checkbox" '+(item.refillAlert?'checked':'')+'> Remind me to call before the refill date</label>'+
+    '<label>Days before refill<input name="refillLead" type="number" min="0" max="365" step="1" value="'+(Number.isInteger(item.refillLead)?item.refillLead:5)+'"></label>'+
+    '<label>Who to call<select name="refillContact"><option value="pharmacy" '+(item.refillContact!=='doctor'?'selected':'')+'>Pharmacy</option><option value="doctor" '+(item.refillContact==='doctor'?'selected':'')+'>Doctor</option></select></label>'+
+    '<small>For a phone alert, use Export reminders to Calendar below and import the file into your phone calendar.</small></details>'+
     '<details><summary>Prescriber &amp; pharmacy</summary>'+
     input('prescriber','Prescriber name','maxlength="160"')+input('prescriberPhone','Prescriber phone','type="tel" maxlength="30"')+
     input('pharmacy','Pharmacy name','maxlength="160"')+input('pharmacyPhone','Pharmacy phone','type="tel" maxlength="30"')+'</details>'+
@@ -1072,6 +1077,7 @@ function medicationRecordCard(item){
     (item.schedule?'<p><strong>Schedule:</strong> '+esc(item.schedule)+'</p>':'')+
     (item.fillDate?'<p><strong>Last filled:</strong> '+esc(pretty(item.fillDate))+'</p>':'')+
     (item.refillDate?'<p><strong>Next refill:</strong> '+esc(pretty(item.refillDate))+'</p>':'')+
+    (medicationRefillCallDate(item)?'<p><strong>Call '+medicationRefillContact(item)+':</strong> '+esc(pretty(medicationRefillCallDate(item)))+'</p>':'')+
     (item.active===false||item.current===false?'':(medicationPeriods.some(([key])=>item.times?.[key])?
       '<p class="muted">'+esc(medicationPeriods.filter(([key])=>item.times?.[key]).map(([key,label])=>label+' '+routeClock(routeClockMinutes(item.times[key]))).join(' · '))+'</p>':''))+
     (item.instructions?'<p class="visit-note">'+esc(item.instructions)+'</p>':'')+
@@ -1120,10 +1126,22 @@ function medicationEntriesForDate(date){
       instructions:item.instructions
     }))).sort((a,b)=>a.time.localeCompare(b.time));
 }
+function medicationRefillContact(item){return item.refillContact==='doctor'?'doctor':'pharmacy';}
+function medicationRefillCallDate(item){
+  if(!item.refillAlert||!item.refillDate||item.current===false||!Number.isInteger(item.refillLead)||item.refillLead<0||item.refillLead>365)return '';
+  const d=new Date(item.refillDate+'T12:00:00');
+  if(!Number.isFinite(+d)||dateKey(d)!==item.refillDate)return '';
+  d.setDate(d.getDate()-item.refillLead);
+  return dateKey(d);
+}
 function medicationRefillsForDate(date){
-  return (s.medicationPlans||[]).filter(item=>item.current!==false&&item.refillCalendar&&item.refillDate===date).map(item=>({
-    name:'Medication refill · '+item.person,person:item.person,date,kind:'Care',medication:true,time:''
-  }));
+  return (s.medicationPlans||[]).filter(item=>item.current!==false).flatMap(item=>{
+    const common={person:item.person,date,kind:'Care',medication:true};
+    const entries=[];
+    if(item.refillCalendar&&item.refillDate===date)entries.push({...common,name:'Medication refill · '+item.person,time:''});
+    if(medicationRefillCallDate(item)===date)entries.push({...common,name:'Call '+medicationRefillContact(item)+' for a refill · '+item.person,time:'09:00'});
+    return entries;
+  });
 }
 function medicationToday(){
   const entries=medicationEntriesForDate(today());
@@ -1137,6 +1155,8 @@ async function saveMedicationPlan(id,fields){
   const fillDate=fields.fillDate||'',refillDate=fields.refillDate||'';
   const validDate=value=>{const d=new Date(value+'T12:00:00');return !value||(Number.isFinite(+d)&&dateKey(d)===value);};
   if(!validDate(fillDate)||!validDate(refillDate)||(fillDate&&refillDate&&refillDate<fillDate))return alert('Use valid dates, with the next refill on or after the last fill.');
+  const refillAlert=fields.refillAlert==='on',refillLead=Number(fields.refillLead??5);
+  if(refillAlert&&(!refillDate||fields.refillLead===''||!Number.isInteger(refillLead)||refillLead<0||refillLead>365))return alert('Add the next refill date and a lead time from 0 to 365 days.');
   for(const field of ['prescriberPhone','pharmacyPhone'])
     if(String(fields[field]||'').trim()&&!medicationPhoneNumber(fields[field]))return alert('Enter a valid prescriber or pharmacy phone number.');
   const initial=s.medicationPlans||[],prior=initial.find(item=>item.id===id);
@@ -1162,7 +1182,7 @@ async function saveMedicationPlan(id,fields){
     instructions:String(fields.instructions||'').trim(),active:fields.active==='on',current:fields.current==='on',
     photo:cleared?null:previous?.photo||null,
     photoFile:newPhotoId||(cleared?'':previous?.photoFile||''),photoMime:newPhotoMime||(cleared?'':previous?.photoMime||''),
-    photoFileName:newPhotoName||(cleared?'':previous?.photoFileName||''),fillDate,refillDate,refillCalendar:!!refillDate&&fields.refillCalendar==='on'};
+    photoFileName:newPhotoName||(cleared?'':previous?.photoFileName||''),fillDate,refillDate,refillCalendar:!!refillDate&&fields.refillCalendar==='on',refillAlert,refillLead:Number.isInteger(refillLead)?refillLead:5,refillContact:medicationRefillContact(fields)};
   for(const field of ['dose','schedule','prescriber','prescriberPhone','pharmacy','pharmacyPhone'])
     item[field]=String(fields[field]||'').trim().slice(0,160);
   const medicationPlans=previous?current.map(stored=>stored.id===id?item:stored):[...current,item];
@@ -1212,7 +1232,13 @@ function medicationExportEntries(includeNames){
   const refills=s.care.flatMap((item,index)=>!item.removed&&!item.done&&item.date>=current&&(item.refill||item.medicationReminder)?
     [{uid:'refill-'+index+'-'+item.date,date:item.date,time:'09:00',daily:false,
       title:includeNames?item.name+(item.person?' · '+item.person:''):'Medication refill reminder'}]:[]);
-  return [...daily,...refills];
+  const refillCalls=(s.medicationPlans||[]).flatMap(item=>{
+    const date=medicationRefillCallDate(item);
+    if(!date||date<current)return [];
+    const title='Call '+medicationRefillContact(item)+' for a refill';
+    return [{uid:'med-refill-'+item.id,date,time:'09:00',daily:false,title:includeNames?title+' · '+item.name+' · '+item.person:title}];
+  });
+  return [...daily,...refills,...refillCalls];
 }
 function medicationCalendarFile(entries,stamp){
   const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//The Organized Peach//Medication Reminders//EN','CALSCALE:GREGORIAN'];
