@@ -143,7 +143,9 @@ function peachImportEntries(raw){
       if(!['Event','Appointment','Reminder','Other'].includes(category))invalid('Use a supported calendar category.');
       const location=entry.location??'';
       if(typeof location!=='string'||location.length>300)invalid('Enter a location of up to 300 characters.');
-      return {kind,value:{...value,time,category,location:location.trim(),done:false}};
+      const person=entry.person??'';
+      if(typeof person!=='string'||person.length>160)invalid('Enter a person name of up to 160 characters.');
+      return {kind,value:{...value,time,category,location:location.trim(),person:person.trim(),done:false}};
     }
     const person=entry.person??'';
     if(typeof person!=='string'||person.length>160)invalid('Enter a person name of up to 160 characters.');
@@ -152,7 +154,7 @@ function peachImportEntries(raw){
 }
 function peachImportKey(kind,value){
   return JSON.stringify([kind,value.name.trim().toLowerCase(),value.date,
-    kind==='event'?(value.time||''):kind==='reminder'?(value.person||'').trim().toLowerCase():null]);
+    kind==='event'?[(value.time||''),(value.person||'').trim().toLowerCase()]:kind==='reminder'?(value.person||'').trim().toLowerCase():null]);
 }
 function peachImportPreviewRows(entries){
   const seen=new Set(Object.entries(peachImportTabs).flatMap(([kind,tab])=>activePlannerItems(s[tab]).map(value=>peachImportKey(kind,value))));
@@ -205,12 +207,12 @@ document.addEventListener('click',event=>{
   peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.');
   render();
 });
-function home(){return todayAtAGlance()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done).map(x=>'<div class="item">'+esc(x.name)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
+function home(){return todayAtAGlance()+familyDayView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done).map(x=>'<div class="item">'+esc(x.name)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
 function swap(a,b){let i=s.widgets.indexOf(a),j=s.widgets.indexOf(b);if(i>=0&&j>=0){[s.widgets[i],s.widgets[j]]=[s.widgets[j],s.widgets[i]];selected=null;save()}}
 document.addEventListener('pointerdown',e=>{let w=e.target.closest('.editwidget');if(!w||e.target.closest('.remove'))return;drag={k:w.dataset.widget,x:e.clientX,y:e.clientY};w.setPointerCapture(e.pointerId)});
 document.addEventListener('pointerup',e=>{if(!drag)return;let a=drag;drag=null;let w=document.elementFromPoint(e.clientX,e.clientY)?.closest('.editwidget');if(Math.hypot(e.clientX-a.x,e.clientY-a.y)>12){if(w)swap(a.k,w.dataset.widget)}else if(selected&&selected!==a.k)swap(selected,a.k);else{selected=selected===a.k?null:a.k;render()}});
 document.addEventListener('pointercancel',()=>{drag=null});
-document.addEventListener('click',e=>{let d=e.target.closest('button')?.dataset;if(!d)return;if(d.custom){editing=!editing;selected=null;save()}if(d.remove){s.widgets=s.widgets.filter(k=>k!==d.remove);save()}if(d.addwidget){s.widgets.push(d.addwidget);save()}if(d.bill!==undefined){page='Money';moneySection='Bills';openBill=+d.bill;render();document.getElementById('billpanel'+openBill)?.scrollIntoView({block:'center'})}if(d.quick){let q=$('quickform');if(d.quick==='pay'){q.innerHTML='<div class="item">Choose a bill'+s.bills.map((b,i)=>!b.removed&&paid(b)<b.amount?'<button class="billrow" data-bill="'+i+'">'+esc(b.name)+' · '+money(b.amount-paid(b))+'</button>':'').join('')+'</div>'}else q.innerHTML=form(d.quick,field('name',d.quick==='events'?'Event':'Task')+field('date','Date','date')+(d.quick==='events'?'<label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label>':''),'Save')}});
+document.addEventListener('click',e=>{let d=e.target.closest('button')?.dataset;if(!d)return;if(d.custom){editing=!editing;selected=null;save()}if(d.remove){s.widgets=s.widgets.filter(k=>k!==d.remove);save()}if(d.addwidget){s.widgets.push(d.addwidget);save()}if(d.bill!==undefined){page='Money';moneySection='Bills';openBill=+d.bill;render();document.getElementById('billpanel'+openBill)?.scrollIntoView({block:'center'})}if(d.quick){let q=$('quickform');if(d.quick==='pay'){q.innerHTML='<div class="item">Choose a bill'+s.bills.map((b,i)=>!b.removed&&paid(b)<b.amount?'<button class="billrow" data-bill="'+i+'">'+esc(b.name)+' · '+money(b.amount-paid(b))+'</button>':'').join('')+'</div>'}else q.innerHTML=form(d.quick,field('name',d.quick==='events'?'Event':'Task')+field('date','Date','date')+householdPersonField()+(d.quick==='events'?'<label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label>':''),'Save')}});
 
 let openBill=null;
 const today=()=>{let d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
@@ -293,7 +295,7 @@ function calendarEntryTools(entry){
     (bill?'<label>Bill amount<input name="amount" type="number" min=".01" step=".01" required value="'+item.amount+'"'+locked+'></label>':
     event?'<label>Time<input type="time" name="time" value="'+esc(item.time||'')+'"></label><label>Type<select name="category">'+
       ['Event','Appointment','Reminder','Other'].map(kind=>'<option '+(kind===(item.category||'Event')?'selected':'')+'>'+kind+'</option>').join('')+
-      '</select></label><label>Location<input name="location" maxlength="300" value="'+esc(item.location||'')+'" placeholder="Address or venue"></label><label>Notes<input name="notes" value="'+esc(item.notes||'')+'"></label>':
+      '</select></label>'+householdPersonField(item.person)+'<label>Location<input name="location" maxlength="300" value="'+esc(item.location||'')+'" placeholder="Address or venue"></label><label>Notes<input name="notes" value="'+esc(item.notes||'')+'"></label>':
       '<label>Person<input name="person" value="'+esc(item.person||'')+'"></label>');
   const attached=bill&&entry.kind==='Bill'?item.payments.filter(payment=>payment.receipt):[];
   return (bill?'<button data-calbill="'+index+'">View bill</button>':'')+
@@ -317,7 +319,7 @@ function updateCalendarEntry(source,index,fields){
     }
   }else{
     item.date=fields.date;
-    if(source==='events')Object.assign(item,{time:fields.time,category:fields.category,notes:fields.notes,location:fields.location.trim()});
+    if(source==='events')Object.assign(item,{time:fields.time,category:fields.category,notes:fields.notes,location:fields.location.trim(),person:fields.person.trim()});
     else item.person=fields.person;
   }
   item.name=fields.name.trim();
@@ -342,7 +344,7 @@ document.addEventListener('change',event=>{
   save();
   document.querySelector('[data-calendar-filter="'+key+'"]')?.focus({preventScroll:true});
 });
-function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=[...indexedPlannerItems(s.events).map(({item,index})=>({...item,kind:item.category||'Event',source:'events',index})),...s.bills.flatMap((b,i)=>{if(b.removed)return [];let a=[{name:b.name+' · '+money(paid(b)>=b.amount?b.amount:b.amount-paid(b)),date:b.date,kind:'Bill',bill:i,done:paid(b)>=b.amount,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&paid(b)<b.amount){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).map(({item,index})=>({...item,kind:'Care',source:'care',index})),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(medicationEntriesForDate)].filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false);let colors={Bill:'#f6b3a0',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+calendarFilters()+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key);h+='<button class="calcell '+(key===calDay?'chosen':'')+'" data-calday="'+key+'"><strong>'+n+'</strong><span>'+items.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+'">'+esc(x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(items.length>3?'<small>+'+(items.length-3)+'</small>':'')+'</span></button>'}h+='</div><h3>'+pretty(calDay)+'</h3>'+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry" style="background:'+(x.color||colors[x.kind]||colors.Event)+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time):'')+'</small><strong>'+esc(x.name)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+'<button data-page="Care">Open medication schedules</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Time (optional)<input type="time" name="time"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>','Add to calendar')+'</details>';return h}
+function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=[...indexedPlannerItems(s.events).map(({item,index})=>({...item,kind:item.category||'Event',source:'events',index})),...s.bills.flatMap((b,i)=>{if(b.removed)return [];let a=[{name:b.name+' · '+money(paid(b)>=b.amount?b.amount:b.amount-paid(b)),date:b.date,kind:'Bill',bill:i,done:paid(b)>=b.amount,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&paid(b)<b.amount){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).map(({item,index})=>({...item,kind:'Care',source:'care',index})),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(medicationEntriesForDate)].filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false);let colors={Bill:'#f6b3a0',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+calendarFilters()+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key);h+='<button class="calcell '+(key===calDay?'chosen':'')+'" data-calday="'+key+'"><strong>'+n+'</strong><span>'+items.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+'">'+esc(x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(items.length>3?'<small>+'+(items.length-3)+'</small>':'')+'</span></button>'}h+='</div><h3>'+pretty(calDay)+'</h3>'+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry" style="background:'+(x.color||colors[x.kind]||colors.Event)+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time):'')+'</small><strong>'+esc(x.name)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+'<button data-page="Care">Open medication schedules</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Time (optional)<input type="time" name="time"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+householdPersonField(),'Add to calendar')+'</details>';return h}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-calday],[data-calstep],[data-calbill]');if(!b)return;if(b.dataset.calday){calDay=b.dataset.calday;render()}else if(b.dataset.calstep){let d=new Date(calMonth+'-01T12:00:00');d.setMonth(d.getMonth()+Number(b.dataset.calstep));calMonth=dateKey(d).slice(0,7);calDay=calMonth+'-01';render()}else{page='Money';moneySection='Bills';openBill=Number(b.dataset.calbill);render();document.getElementById('billpanel'+openBill)?.scrollIntoView({block:'center'})}});
 let selectedCheck=0;
 let weekOffset=0;
@@ -810,7 +812,7 @@ function visitFields(item={}){
     '" value="'+esc(item[key]??'')+'" '+attrs+'></label>';
   const notes=(key,label)=>'<label>'+label+'<textarea name="'+key+'" rows="2" maxlength="2000">'+esc(item[key]||'')+'</textarea></label>';
   return input('name','Visit name','text','required maxlength="160"')+
-    input('location','Address or venue','text','required maxlength="300"')+
+    input('location','Address or venue','text','required maxlength="300"')+householdPersonField(item.person)+
     input('date','Visit date','date','required')+
     input('time','Appointment time','time')+
     input('minutes','Estimated minutes at stop','number','min="1" max="1440" step="1"')+
@@ -845,7 +847,7 @@ function saveVisit(index,fields){
   const phone=fields.phone.trim();
   if(phone&&(!/^\+?[\d(). -]+$/.test(phone)||!/[0-9]/.test(phone)))return alert('Enter a phone number using digits, spaces, or standard punctuation.');
   const item={visit:true,name,location,date:fields.date,time:fields.time,minutes,phone,
-    tasks:fields.tasks.trim(),calls:fields.calls.trim(),outcome:fields.outcome.trim(),done:existing?.done??false};
+    person:fields.person.trim(),tasks:fields.tasks.trim(),calls:fields.calls.trim(),outcome:fields.outcome.trim(),done:existing?.done??false};
   if(existing)Object.assign(existing,item);
   else s.lists.push(item);
   save();
@@ -885,7 +887,7 @@ function medicationPlansView(){
 function medicationEntriesForDate(date){
   return (s.medicationPlans||[]).filter(item=>item.active!==false&&item.start<=date)
     .flatMap(item=>medicationPeriods.filter(([key])=>item.times[key]).map(([key,label])=>({
-      name:item.name+' · '+item.person,date,time:item.times[key],kind:'Care',medication:true,period:label,
+      name:item.name+' · '+item.person,medicationName:item.name,person:item.person,date,time:item.times[key],kind:'Care',medication:true,period:label,
       instructions:item.instructions
     }))).sort((a,b)=>a.time.localeCompare(b.time));
 }
@@ -1019,12 +1021,54 @@ function saveRefill(fields){
     monthly,lead:Number(fields.lead),anchor:Number(dates.runsOut.slice(-2))}});
   save();
 }
+let familyDayName='',familyDayDate='';
+function familyDayEntries(person,date){
+  const key=householdNameKey(person);
+  const entries=[];
+  const groups=[['events','Event','Calendar'],['chores','Chore','Chores'],['meals','Meal','Meals'],['lists','Task','Lists'],['care','Care reminder','Care']];
+  for(const [collection,label,page] of groups){
+    for(const item of activePlannerItems(s[collection])){
+      if(item.date!==date||householdNameKey(item.person||'')!==key)continue;
+      entries.push({name:item.name,label:collection==='events'?(item.category||'Event'):label,
+        time:item.time||'',done:!!item.done,detail:item.slot||item.location||'',page});
+    }
+  }
+  for(const item of medicationEntriesForDate(date)){
+    if(householdNameKey(item.person)!==key)continue;
+    entries.push({name:item.medicationName,label:'Medication',time:item.time,detail:item.period,page:'Care'});
+  }
+  return entries.sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99'));
+}
+function familyDayView(){
+  const names=householdMembers();
+  if(!names.length)return '';
+  const person=names.includes(familyDayName)?familyDayName:names[0];
+  const date=familyDayDate||today();
+  const entries=familyDayEntries(person,date);
+  return '<details class="item" id="family-day"><summary>Family day</summary>'+
+    '<label>Person <select id="family-day-person">'+names.map(name=>'<option '+(name===person?'selected':'')+'>'+esc(name)+'</option>').join('')+
+    '</select></label> <label>Date <input id="family-day-date" type="date" value="'+esc(date)+'"></label>'+
+    (entries.length?entries.map(entry=>'<button type="button" class="billrow" '+
+      (entry.page==='Calendar'?'data-home-date="'+esc(date)+'"':'data-page="'+entry.page+'"')+'><span><strong>'+esc(entry.name)+'</strong><small>'+
+      esc([entry.time?routeClock(routeClockMinutes(entry.time)):'Anytime',entry.label,entry.detail,entry.done?'Done':''].filter(Boolean).join(' · '))+
+      '</small></span></button>').join(''):'<p>No items assigned to '+esc(person)+' for this day.</p>')+
+    '</details>';
+}
+document.addEventListener('change',event=>{
+  const input=event.target;
+  if(input.id==='family-day-person')familyDayName=input.value;
+  else if(input.id==='family-day-date'&&input.value)familyDayDate=input.value;
+  else return;
+  render();
+  $('family-day').open=true;
+  $(input.id).focus({preventScroll:true});
+});
 function householdMembers(){
   return Array.isArray(s.familyMembers)?s.familyMembers:[];
 }
 function householdMemberSettings(){
   return '<details class="item" id="family-settings"><summary>Family members</summary>'+
-    householdMembers().map(name=>'<p>'+esc(name)+'</p>').join('')+
+    '<p>Add anyone whose schedule you help manage.</p>'+householdMembers().map(name=>'<p>'+esc(name)+'</p>').join('')+
     form('family-member','<label>Name<input name="name" maxlength="100" required></label>','Add family member')+'</details>';
 }
 function householdNameChoices(){
@@ -1047,7 +1091,8 @@ function saveHouseholdMember(fields){
 }
 function choreFields(item={}){
   return '<label>Chore<input name="name" maxlength="160" required value="'+esc(item.name||'')+'"></label>'+
-    householdPersonField(item.person)+'<label>Due date<input name="date" type="date" required value="'+esc(item.date||today())+'"></label>';
+    householdPersonField(item.person)+'<label>Due date<input name="date" type="date" required value="'+esc(item.date||today())+'"></label>'+
+    '<label>Time (optional)<input type="time" name="time" value="'+esc(item.time||'')+'"></label>';
 }
 function choreChart(){
   const groups=new Map();
@@ -1071,7 +1116,8 @@ function mealFields(item={}){
   return '<label>Meal<input name="name" maxlength="160" required value="'+esc(item.name||'')+'"></label>'+
     '<label>Date<input name="date" type="date" required value="'+esc(item.date||today())+'"></label>'+
     '<label>Meal time<select name="slot">'+mealSlots.map(slot=>'<option '+(slot===(item.slot||'Dinner')?'selected':'')+'>'+slot+'</option>').join('')+'</select></label>'+
-    householdPersonField(item.person,'Who it’s for (optional)')+
+    householdPersonField(item.person,'Assigned cook (optional)')+
+    '<label>Time (optional)<input type="time" name="time" value="'+esc(item.time||'')+'"></label>'+
     '<label>Ingredients, one per line<textarea name="ingredients" rows="3" maxlength="2000">'+esc(item.ingredients||'')+'</textarea></label>';
 }
 function mealPlanView(){
@@ -1107,7 +1153,7 @@ function saveHouseholdEntry(action,index,fields){
   if(index!==undefined&&(!previous||previous.removed||(key==='lists'&&!previous.grocery)))return;
   const item={name,done:previous?.done??false};
   if(key==='lists')Object.assign(item,{grocery:true,quantity:fields.quantity.trim()});
-  else Object.assign(item,{date:fields.date,person:fields.person.trim()});
+  else Object.assign(item,{date:fields.date,person:fields.person.trim(),time:fields.time||''});
   if(key==='meals')Object.assign(item,{slot:fields.slot,ingredients:fields.ingredients.trim()});
   if(previous)Object.assign(previous,item);
   else s[key].push(item);
