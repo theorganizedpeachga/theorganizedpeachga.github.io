@@ -361,11 +361,58 @@ function homeCalendarEvents(date){
   return calendarEventEntries(date.slice(0,7)).filter(event=>event.date===date)
     .sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||a.name.localeCompare(b.name));
 }
+let homeAgendaOpen=false;
+function isAgendaCall(entry){
+  return entry.dayPlanKind==='Call'||/^(?:call|phone|return call|call back)(?:\s|:|$)/i.test(entry.name||'');
+}
+function homeAgendaRows(day){
+  const calendar=[...homeCalendarEvents(day),...vehicleCalendarEntries(day.slice(0,7)).filter(x=>x.date===day)]
+    .map(entry=>({...entry,agendaKind:isAgendaCall(entry)?'Call':entry.kind||'Calendar',target:'Calendar'}));
+  const key=x=>[String(x.name||'').trim().toLowerCase(),String(x.person||'').trim().toLowerCase(),x.time||''].join('|');
+  const existingCalls=new Set(calendar.filter(isAgendaCall).map(key));
+  const calls=activePlannerItems(s.lists).filter(x=>x.date===day&&!x.grocery&&isAgendaCall(x)&&!existingCalls.has(key(x)))
+    .map(x=>({...x,agendaKind:'Call',target:'Lists'}));
+  const care=activePlannerItems(s.care).filter(x=>x.date===day&&!rxReminderPaused(x))
+    .map(x=>({...x,agendaKind:isAgendaCall(x)?'Call':/refill/i.test(x.name||'')?'Refill':'Care reminder',target:'Care'}));
+  const refills=medicationRefillsForDate(day).map(x=>({...x,agendaKind:isAgendaCall(x)?'Call':'Refill',target:'Care'}));
+  return [...calendar,...calls,...care,...refills].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||String(a.name).localeCompare(String(b.name)));
+}
+function nextHomeAgendaRow(rows,now){
+  return rows.find(x=>!x.done&&/^\d{2}:\d{2}$/.test(x.time||'')&&x.time>=now);
+}
+function homeAgendaView(day){
+  const rows=homeAgendaRows(day),now=new Date();
+  const next=nextHomeAgendaRow(rows,String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0'));
+  const pending=rows.filter(x=>!x.done).length;
+  const lines=rows.map(x=>'<li style="margin:6px 0"><button type="button" class="billrow glance-row planner-tinted"'+plannerAccent(x)+' '+
+    (x.target==='Calendar'?'data-home-date="'+esc(day)+'"':'data-page="'+x.target+'"')+'><span><strong>'+plannerItemLabel(x)+'</strong><small>'+
+    esc([x.time?routeClock(routeClockMinutes(x.time)):'Anytime',x.agendaKind,x.location,x.person,x.done?'Done':''].filter(Boolean).join(' · '))+'</small></span></button></li>').join('');
+  return '<details class="item" id="home-agenda" '+(homeAgendaOpen?'open':'')+'><summary><strong>Today’s calendar</strong><br><small>'+
+    (next?'Next: '+esc(routeClock(routeClockMinutes(next.time)))+' · '+esc(next.name):pending?'Items still planned: '+pending:rows.length?'Everything on the list is checked off':'Nothing scheduled today')+'</small></summary>'+
+    (lines?'<ol style="list-style:none;padding:0">'+lines+'</ol>':'<p>No appointments, calls, or refills today.</p>')+
+    '<button type="button" data-home-date="'+esc(day)+'">Open today in Calendar</button>'+
+    '<details><summary>Add a call to today</summary>'+form('home-agenda-call','<label>Who or what to call about<input name="name" maxlength="140" required></label>'+
+    '<label>Time (optional)<input name="time" type="time"></label>'+householdPersonField('', 'For (optional)'),'Add to calendar')+'</details>'+
+    (dayRouteStops(day).length?dayRouteForm(day):'')+'</details>';
+}
+document.addEventListener('toggle',event=>{
+  if(event.target.id==='home-agenda'&&event.target.isConnected)homeAgendaOpen=event.target.open;
+},true);
+document.addEventListener('submit',event=>{
+  const form=event.target;if(form.dataset?.action!=='home-agenda-call')return;
+  event.preventDefault();event.stopImmediatePropagation();
+  const raw=form.elements.name.value.trim();if(!raw)return;
+  const name=isAgendaCall({name:raw})?raw:'Call '+raw;
+  const day=today(),time=form.elements.time.value,person=form.elements.person?.value.trim()||'';
+  if(activePlannerItems(s.events).some(x=>x.date===day&&x.name===name&&(x.person||'')===person&&(x.time||'')===time))return alert('That call is already on today’s calendar.');
+  const pending={...s,events:[...s.events,{name,date:day,time,person,category:'Appointment',dayPlanKind:'Call',done:false,repeat:'One-time'}]};
+  try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}catch{return alert('The call wasn’t saved. Try again.');}
+  s=pending;homeAgendaOpen=true;render();
+},true);
 function todayAtAGlance(){
   const date=today();
-  const events=homeCalendarEvents(date);
   const bills=homeUnpaidBillsThisWeek(date),earlier=homeEarlierUnpaidBills(date);
-  const care=activePlannerItems(s.care).filter(item=>!item.done&&item.date&&!rxReminderPaused(item)).sort((a,b)=>a.date.localeCompare(b.date));
+  const care=activePlannerItems(s.care).filter(item=>!item.done&&item.date&&item.date<date&&!rxReminderPaused(item)).sort((a,b)=>a.date.localeCompare(b.date));
   const when=item=>item.date===date?'Today':item.date&&item.date<date?'Overdue · '+pretty(item.date):pretty(item.date);
   const billWhen=bill=>bill.arranged?(bill.date<date?'Arrangement past due · ':'Arranged for ')+pretty(bill.date)+' · Originally due '+pretty(bill.originalDate):when(bill)+(bill.paymentArrangement&&!bill.paymentArrangement.date?' · Arrangement noted, no date':'');
   const row=(item,action,detail,amount='')=>'<button class="billrow glance-row planner-tinted"'+plannerAccent(item)+' '+action+'><span><strong>'+
@@ -379,12 +426,10 @@ function todayAtAGlance(){
       (items.length?items.map(draw).join(''):'<p class="muted">'+empty+'</p>')+'</div></div>';
   };
   return '<section aria-labelledby="today-glance"><h2 id="today-glance">Today at a glance</h2><div class="glance-grid">'+
-    group('events','Today’s calendar',events,event=>row(event,'data-home-date="'+esc(date)+'"',
-      [event.time?routeClock(routeClockMinutes(event.time)):'All day',event.location,event.person,event.done?'Done':''].filter(Boolean).join(' · ')),'Nothing on the calendar today')+
     group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),'No unpaid bills due this payday week')+
     (earlier.length?group('pastBills','Past due from earlier weeks',earlier,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),''):'')+
-    group('care','Medication refills & care',care,item=>row(item,'data-page="Care"',
-      [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No dated refills or care tasks')+
+    group('care','Past-due care reminders',care,item=>row(item,'data-page="Care"',
+      [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No past-due care reminders')+
     '</div></section>';
 }
 document.addEventListener('click',event=>{
@@ -729,7 +774,7 @@ setInterval(()=>{
   const heading=document.getElementById('home-date-time');
   if(heading)heading.textContent=homeDateTime();
 },15000);
-function home(){queueMicrotask(()=>ensureHomeWeather());return homeHeader()+homeBillsDeposits()+homePaydayControl()+todayAtAGlance()+homePersonChores()+homeMoneySnapshot()+'<details class="item"><summary>Full family schedule</summary>'+familyDayView()+'</details>'+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>k!=='bills'&&widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>k!=='bills'&&!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
+function home(){queueMicrotask(()=>ensureHomeWeather());return homeHeader()+homeBillsDeposits()+homePaydayControl()+homeAgendaView(today())+todayAtAGlance()+homePersonChores()+homeMoneySnapshot()+'<details class="item"><summary>Full family schedule</summary>'+familyDayView()+'</details>'+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>k!=='bills'&&widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>k!=='bills'&&!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
 function swap(a,b){let i=s.widgets.indexOf(a),j=s.widgets.indexOf(b);if(i>=0&&j>=0){[s.widgets[i],s.widgets[j]]=[s.widgets[j],s.widgets[i]];selected=null;save()}}
 document.addEventListener('pointerdown',e=>{let w=e.target.closest('.editwidget');if(!w||e.target.closest('.remove'))return;drag={k:w.dataset.widget,x:e.clientX,y:e.clientY};w.setPointerCapture(e.pointerId)});
 document.addEventListener('pointerup',e=>{if(!drag)return;let a=drag;drag=null;let w=document.elementFromPoint(e.clientX,e.clientY)?.closest('.editwidget');if(Math.hypot(e.clientX-a.x,e.clientY-a.y)>12){if(w)swap(a.k,w.dataset.widget)}else if(selected&&selected!==a.k)swap(selected,a.k);else{selected=selected===a.k?null:a.k;render()}});
