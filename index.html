@@ -48,7 +48,109 @@ document.addEventListener('click',event=>{
   render();
   window.scrollTo(0,0);
 });
-function home(){return todayAtAGlance()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*s.chores.filter(x=>x.done).length/(s.chores.length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+s.lists.filter(x=>!x.done).map(x=>'<div class="item">'+esc(x.name)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
+const peachImportTabs={bill:'bills',event:'events',reminder:'care'};
+const peachImportNames={bill:'Bill',event:'Calendar',reminder:'Care reminder'};
+const peachFrequencies=['One-time','Weekly','Every two weeks','Monthly','Quarterly','Yearly'];
+let peachImportPreview=null;
+let peachImportNotice='';
+function peachImportView(){
+  return '<details class="item"><summary>Import bills, events & reminders</summary>'+
+    '<p>Choose a Peach import file from ChatGPT to review its entries.</p>'+
+    '<label>Peach import file <input id="peach-import-file" type="file" accept=".json,application/json"></label>'+
+    '<div id="peach-import-preview"></div></details>'+
+    '<p role="status" id="peach-import-notice" '+(peachImportNotice?'':'hidden')+'>'+esc(peachImportNotice)+'</p>';
+}
+function peachImportEntries(raw){
+  const data=JSON.parse(raw.replace(/^\uFEFF/,''));
+  if(data?.version!==1||!Array.isArray(data.entries)||!data.entries.length||data.entries.length>200)
+    throw new Error('Choose a Peach import file with 1 to 200 entries.');
+  return data.entries.map((entry,index)=>{
+    const invalid=reason=>{throw new Error('Entry '+(index+1)+': '+reason);};
+    const kind=entry?.kind;
+    if(!Object.hasOwn(peachImportTabs,kind))invalid('Use bill, event, or reminder.');
+    const name=typeof entry.name==='string'?entry.name.trim():'';
+    if(!name||name.length>160)invalid('Enter a name of 1 to 160 characters.');
+    const date=entry.date;
+    if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))invalid('Enter a date in YYYY-MM-DD format.');
+    const timeStamp=new Date(date+'T00:00:00Z');
+    if(!Number.isFinite(+timeStamp)||timeStamp.toISOString().slice(0,10)!==date)invalid('Enter a valid date.');
+    const value={name,date};
+    if(kind==='bill'){
+      const amount=entry.amount;
+      const repeat=entry.repeat??'One-time';
+      if(typeof amount!=='number'||!Number.isFinite(amount)||amount<=0||amount>999999999||Math.abs(amount*100-Math.round(amount*100))>.0001)
+        invalid('Enter a positive bill amount with up to two decimal places.');
+      if(!peachFrequencies.includes(repeat))invalid('Use a supported bill frequency.');
+      return {kind,value:{...value,amount,repeat,plan:0,payments:[],remind:7,anchor:Number(date.slice(-2))}};
+    }
+    if(kind==='event'){
+      const time=entry.time??'';
+      const category=entry.category??'Event';
+      if(typeof time!=='string'||(time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)))invalid('Use HH:MM for the event time.');
+      if(!['Event','Appointment','Reminder','Other'].includes(category))invalid('Use a supported calendar category.');
+      return {kind,value:{...value,time,category,done:false}};
+    }
+    const person=entry.person??'';
+    if(typeof person!=='string'||person.length>160)invalid('Enter a person name of up to 160 characters.');
+    return {kind,value:{...value,person:person.trim(),done:false}};
+  });
+}
+function peachImportKey(kind,value){
+  return JSON.stringify([kind,value.name.trim().toLowerCase(),value.date,
+    kind==='event'?(value.time||''):kind==='reminder'?(value.person||'').trim().toLowerCase():null]);
+}
+function peachImportPreviewRows(entries){
+  const seen=new Set(Object.entries(peachImportTabs).flatMap(([kind,tab])=>s[tab].map(value=>peachImportKey(kind,value))));
+  return entries.map(row=>{
+    const key=peachImportKey(row.kind,row.value);
+    const duplicate=seen.has(key);
+    seen.add(key);
+    return {...row,duplicate};
+  });
+}
+document.addEventListener('change',async event=>{
+  const input=event.target;
+  if(input.id!=='peach-import-file')return;
+  const target=$('peach-import-preview');
+  const file=input.files[0];
+  peachImportPreview=null;
+  target.textContent='';
+  if(!file)return;
+  try{
+    if(file.size>256000)throw new Error('Choose a Peach import file under 256 KB.');
+    const raw=await file.text();
+    if(!input.isConnected||input.files[0]!==file)return;
+    const rows=peachImportPreviewRows(peachImportEntries(raw));
+    peachImportPreview={input,rows};
+    target.innerHTML='<fieldset><legend>Review entries</legend>'+rows.map(({kind,value,duplicate},index)=>{
+      const detail=kind==='bill'?[money(value.amount),value.repeat]:kind==='event'?[value.category,value.time]:[value.person];
+      return '<div><label><input type="checkbox" data-peach-import-row="'+index+'" '+(duplicate?'disabled':'checked')+
+        '> <strong>'+esc(value.name)+'</strong> · '+esc([peachImportNames[kind],pretty(value.date),...detail].filter(Boolean).join(' · '))+
+        (duplicate?' · Duplicate skipped':'')+'</label></div>';
+    }).join('')+'</fieldset><button type="button" id="peach-import-save">Import selected entries</button><p role="status" id="peach-import-status"></p>';
+  }catch(error){
+    if(input.isConnected&&input.files[0]===file)target.textContent=error instanceof SyntaxError?'This file is not valid JSON.':error.message;
+  }
+});
+document.addEventListener('click',event=>{
+  if(!event.target.closest('#peach-import-save')||!peachImportPreview?.input.isConnected)return;
+  const panel=$('peach-import-preview');
+  const status=$('peach-import-status');
+  const selected=[...panel.querySelectorAll('[data-peach-import-row]:checked:not(:disabled)')]
+    .map(box=>peachImportPreview.rows[Number(box.dataset.peachImportRow)]);
+  if(!selected.length){status.textContent='Select at least one new entry.';return;}
+  const pending={...s,bills:[...s.bills],events:[...s.events],care:[...s.care]};
+  const rows=peachImportPreviewRows(selected).filter(row=>!row.duplicate);
+  if(!rows.length){status.textContent='Those entries are already in Peach.';return;}
+  for(const {kind,value} of rows)pending[peachImportTabs[kind]].push(kind==='bill'?{...value,uid:crypto.randomUUID()}:value);
+  try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}
+  catch{status.textContent='Peach could not save your entries. Free up device storage and try again.';return;}
+  s=pending;
+  peachImportPreview=null;
+  peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.');
+  render();
+});
+function home(){return todayAtAGlance()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*s.chores.filter(x=>x.done).length/(s.chores.length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+s.lists.filter(x=>!x.done).map(x=>'<div class="item">'+esc(x.name)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
 function swap(a,b){let i=s.widgets.indexOf(a),j=s.widgets.indexOf(b);if(i>=0&&j>=0){[s.widgets[i],s.widgets[j]]=[s.widgets[j],s.widgets[i]];selected=null;save()}}
 document.addEventListener('pointerdown',e=>{let w=e.target.closest('.editwidget');if(!w||e.target.closest('.remove'))return;drag={k:w.dataset.widget,x:e.clientX,y:e.clientY};w.setPointerCapture(e.pointerId)});
 document.addEventListener('pointerup',e=>{if(!drag)return;let a=drag;drag=null;let w=document.elementFromPoint(e.clientX,e.clientY)?.closest('.editwidget');if(Math.hypot(e.clientX-a.x,e.clientY-a.y)>12){if(w)swap(a.k,w.dataset.widget)}else if(selected&&selected!==a.k)swap(selected,a.k);else{selected=selected===a.k?null:a.k;render()}});
