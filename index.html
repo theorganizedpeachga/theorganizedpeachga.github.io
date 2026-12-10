@@ -208,22 +208,27 @@ function homePaydayRows(day){
     .sort((a,b)=>a.p.date.localeCompare(b.p.date)||a.p.name.localeCompare(b.p.name));
   return {checks,deposits:billDepositForecast(lo,hi)};
 }
+function homeMoneyTotals(day=today()){
+  const {lo,hi}=homeWeekBounds(day),f=spendingForecast(lo,hi);
+  const sum=key=>roundPlanMoney(f.rows.reduce((total,r)=>total+Number(r[key]||0),0));
+  return {total:sum('takeHome'),bills:roundPlanMoney(sum('bills')+f.unassignedBills),
+    savings:roundPlanMoney(sum('savings')+f.unassignedSavings),house:roundPlanMoney(sum('house')+f.unassignedHouse),remaining:f.total,
+    due:homeUnpaidBillsThisWeek(day).reduce((total,row)=>total+Math.round(row.balance*100),0)/100,
+    override:f.rows.some(r=>r.split.spending!=null),checks:f.rows.length};
+}
 function homeBillsDeposits(){
-  const day=today(),{checks,deposits}=homePaydayRows(day);
-  if(!checks.length&&!deposits.length)return '';
-  const total=checks.reduce((sum,{p})=>sum+Number(p.expected||0),0);
-  const depositRow=({p,index,ruleId,expected,received})=>'<div><p>'+
+  const day=today(),{checks,deposits}=homePaydayRows(day),x=homeMoneyTotals(day);
+  const depositRow=({p,index,ruleId,expected,received})=>'<div><p><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+' · '+
     (received?'Bills deposit received: '+money(received.cents/100):'Expected into Bills: '+money(expected))+'</p>'+
     ((received||p.date<=day)?'<button type="button" '+(ruleId?'data-direct-deposit="'+esc(ruleId)+'" data-deposit-date="'+esc(p.date)+'"':'data-billdeposit-received="'+index+'"')+(received?' data-receipt-undo>Undo received':' >Mark Bills deposit received')+'</button>':'')+'</div>';
-  const matched=new Set(checks.map(({index})=>index));
-  return '<section class="item" aria-labelledby="home-bills-deposits-title"><h2 id="home-bills-deposits-title">Paychecks this week</h2><p>'+homeWeekCaption(day)+'</p>'+
-    (checks.length?'<p><strong>Expected take-home this week: '+money(total)+'</strong></p>':'<p>No paychecks entered for this week.</p>')+
-    checks.map(({p,index})=>'<div class="item"><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+
-      '<p>Expected paycheck: '+money(p.expected)+'</p>'+
-      (p.actual==null?'':'<p>Recorded take-home: '+money(p.actual)+'</p>')+
-      deposits.filter(x=>x.index===index).map(depositRow).join('')+'</div>').join('')+
-    deposits.filter(x=>!matched.has(x.index)).map(x=>'<div class="item"><strong>'+esc(x.p.name)+'</strong> · '+pretty(x.p.date)+depositRow(x)+'</div>').join('')+
-    (deposits.length?'<small>Bills deposits are shown separately and aren’t added to take-home. Peach doesn’t check your bank.</small>':'')+'</section>';
+  const billTile='<button class="tile" type="button" data-home-week-due>Bills due<strong>'+esc(money(x.due))+'</strong><small>'+esc(money(x.bills))+' set aside</small></button>';
+  return '<section class="item" aria-labelledby="home-paycheck-title"><h2 id="home-paycheck-title">Paychecks this week</h2><p>'+homeWeekCaption(day)+'</p>'+
+    (checks.length?checks.map(({p})=>'<p><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+' · <strong>'+money(p.actual??p.expected)+'</strong> '+(p.actual==null?'expected':'recorded')+'</p>').join(''):'<p>No paychecks entered for this week.</p>')+
+    '<div class="grid">'+tile('Total take-home',x.checks?money(x.total):'Not entered')+billTile+tile('Savings set aside',money(x.savings))+
+    tile(x.remaining<0?'Short after set-asides':'Remaining after set-asides',x.checks?money(Math.abs(x.remaining)):'Not entered')+'</div>'+
+    (x.house?'<p>Also set aside for House: '+money(x.house)+'</p>':'')+
+    (x.override?'<small>Remaining uses your Spending override.</small>':'')+
+    (deposits.length?'<details><summary>Bills account deposits</summary>'+deposits.map(depositRow).join('')+'<small>Peach doesn’t check your bank.</small></details>':'')+'</section>';
 }
 function confirmBillsDeposit(index,undo){
   const p=s.checks?.[index],expected=checkBillsDeposit(p),day=today();
@@ -597,11 +602,9 @@ document.addEventListener('click',event=>{
 function homeMoneySnapshot(){
   const entry=savedAccountBalances().savings;
   const savings=savingsAllocationSummary(s.goals||[],entry?.cents);
-  const due=homeUnpaidBillsThisWeek().reduce((sum,b)=>sum+Math.round(b.balance*100),0);
-  return '<section aria-label="Money at a glance" class="grid" style="margin-bottom:12px"><button class="tile" type="button" data-home-savings="'+(savings.recorded?'goals':'balance')+'">'+
-    'Savings<strong>'+esc(savings.recorded?money(entry.cents/100):'Not entered')+'</strong>'+
-    (savings.recorded?'<small>'+esc(savings.over?'Over-assigned':'Remaining')+' <b>'+esc(money((savings.over||savings.free)/100))+'</b></small>':'<small>Enter balance</small>')+'</button>'+
-    '<button class="tile" type="button" data-home-week-due>Bills due this week<strong>'+esc(money(due/100))+'</strong><small>'+esc(homeWeekCaption())+'</small></button></section>';
+  return '<section aria-label="Savings account at a glance" class="item"><button class="tile" style="width:100%;text-align:left" type="button" data-home-savings="'+(savings.recorded?'goals':'balance')+'">'+
+    'Savings account<strong>'+esc(savings.recorded?money(entry.cents/100):'Not entered')+'</strong>'+
+    (savings.recorded?'<small>'+esc(savings.over?'Over-assigned':'Remaining to assign')+' <b>'+esc(money((savings.over||savings.free)/100))+'</b></small>':'<small>Enter balance</small>')+'</button></section>';
 }
 document.addEventListener('click',event=>{
   if(event.target.closest('[data-home-week-due]')){
@@ -615,7 +618,81 @@ document.addEventListener('click',event=>{
   if(add){const title=document.getElementById('account-card-title');title?.scrollIntoView({block:'start'});title?.focus({preventScroll:true});}
   else window.scrollTo(0,0);
 });
-function home(){return homeBillsDeposits()+homeMoneySnapshot()+homePaydayControl()+todayAtAGlance()+familyDayView()+calendarCountdowns()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>k!=='bills'&&widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>k!=='bills'&&!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
+const homeWeatherKey='peach-home-weather-location';
+let homeWeather={pending:false,data:null,error:'',key:'',until:0},homeWeatherGeneration=0;
+function homeWeatherLocation(){
+  try{
+    const x=JSON.parse(localStorage.getItem(homeWeatherKey)||'null');
+    return x&&Number.isFinite(x.lat)&&Math.abs(x.lat)<=90&&Number.isFinite(x.lon)&&Math.abs(x.lon)<=180?x:null;
+  }catch{return null;}
+}
+function homeDateTime(){
+  const now=new Date();
+  return now.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})+' · '+now.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+}
+function homeHeader(){
+  return '<section class="item" aria-label="Date, time, and weather"><h2 id="home-date-time">'+esc(homeDateTime())+'</h2><div id="home-weather-slot"></div></section>';
+}
+function nearestHourlyForecast(periods,now=Date.now()){
+  if(!Array.isArray(periods))return null;
+  const p=periods.find(x=>Date.parse(x.startTime)<=now&&now<Date.parse(x.endTime))||periods.find(x=>Date.parse(x.startTime)>now);
+  if(!p||!Number.isFinite(p.temperature)||!['F','C'].includes(p.temperatureUnit)||!p.shortForecast)return null;
+  const rain=p.probabilityOfPrecipitation?.value;
+  return {temperature:p.temperature,unit:p.temperatureUnit,forecast:String(p.shortForecast).slice(0,90),rain:Number.isFinite(rain)&&rain>=0&&rain<=100?rain:null};
+}
+function homeWeatherSlot(){
+  const slot=document.getElementById('home-weather-slot');
+  if(!slot)return;
+  const hasLocation=!!homeWeatherLocation(),x=homeWeather.data;
+  const message=x?'Local forecast: '+x.temperature+'°'+x.unit+' · '+x.forecast+(x.rain==null?'':' · '+x.rain+'% chance of precipitation'):
+    homeWeather.pending?'Loading local weather…':homeWeather.error||'Weather is off.';
+  slot.innerHTML='<p>'+esc(message)+'</p>'+
+    (hasLocation?'<details><summary>Weather settings</summary><button type="button" data-home-weather-enable>Update weather location</button> <button type="button" data-home-weather-disable>Turn off weather</button></details>':'<button type="button" data-home-weather-enable>Use my location for weather</button>')+
+    '<small>'+(hasLocation?'Forecast from the National Weather Service.':'U.S. forecasts. If you turn this on, Peach uses a rounded location for weather only.')+'</small>';
+}
+async function ensureHomeWeather(force=false){
+  if(page!=='Home')return;
+  const location=homeWeatherLocation();if(!location){homeWeatherSlot();return;}
+  const key=location.lat.toFixed(2)+','+location.lon.toFixed(2);
+  if(homeWeather.key===key&&(homeWeather.pending||(!force&&homeWeather.until>Date.now()))){homeWeatherSlot();return;}
+  const generation=++homeWeatherGeneration;
+  homeWeather={pending:true,data:null,error:'',key,until:0};homeWeatherSlot();
+  try{
+    const request=async url=>{
+      const r=await fetch(url,{headers:{Accept:'application/geo+json'},credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
+      if(!r.ok)throw Error('Weather not available');
+      return r.json();
+    };
+    const point=await request('https://api.weather.gov/points/'+key);
+    const url=new URL(point.properties?.forecastHourly);
+    if(url.origin!=='https://api.weather.gov'||!/^\/gridpoints\/[A-Z]{3}\/\d+,\d+\/forecast\/hourly$/.test(url.pathname))throw Error('Unrecognized forecast');
+    const forecast=await request(url.href);
+    const data=nearestHourlyForecast(forecast.properties?.periods);
+    if(!data)throw Error('No weather data');
+    if(generation===homeWeatherGeneration)homeWeather={pending:false,data,error:'',key,until:Date.now()+20*60000};
+  }catch{if(generation===homeWeatherGeneration)homeWeather={pending:false,data:null,error:'Local weather isn’t available right now.',key,until:Date.now()+2*60000};}
+  homeWeatherSlot();
+}
+document.addEventListener('click',event=>{
+  if(event.target.closest('[data-home-weather-disable]')){
+    try{localStorage.removeItem(homeWeatherKey);}catch{}
+    homeWeatherGeneration++;homeWeather={pending:false,data:null,error:'',key:'',until:0};homeWeatherSlot();return;
+  }
+  if(!event.target.closest('[data-home-weather-enable]'))return;
+  if(!navigator.geolocation){homeWeather.error='Location is unavailable on this device.';homeWeatherSlot();return;}
+  const generation=++homeWeatherGeneration;
+  navigator.geolocation.getCurrentPosition(pos=>{
+    if(generation!==homeWeatherGeneration)return;
+    const location={lat:Number(pos.coords.latitude.toFixed(2)),lon:Number(pos.coords.longitude.toFixed(2))};
+    try{localStorage.setItem(homeWeatherKey,JSON.stringify(location));}catch{homeWeather.error='Weather settings could not be saved on this device.';homeWeatherSlot();return;}
+    homeWeather={pending:false,data:null,error:'',key:'',until:0};ensureHomeWeather(true);
+  },()=>{if(generation!==homeWeatherGeneration)return;homeWeather.error='Location wasn’t shared. You can turn weather on when you’re ready.';homeWeatherSlot();},{enableHighAccuracy:false,maximumAge:1800000,timeout:8500});
+});
+setInterval(()=>{
+  const heading=document.getElementById('home-date-time');
+  if(heading)heading.textContent=homeDateTime();
+},15000);
+function home(){queueMicrotask(()=>ensureHomeWeather());return homeHeader()+homeBillsDeposits()+homePaydayControl()+todayAtAGlance()+homeMoneySnapshot()+familyDayView()+calendarCountdowns()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>k!=='bills'&&widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>k!=='bills'&&!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
 function swap(a,b){let i=s.widgets.indexOf(a),j=s.widgets.indexOf(b);if(i>=0&&j>=0){[s.widgets[i],s.widgets[j]]=[s.widgets[j],s.widgets[i]];selected=null;save()}}
 document.addEventListener('pointerdown',e=>{let w=e.target.closest('.editwidget');if(!w||e.target.closest('.remove'))return;drag={k:w.dataset.widget,x:e.clientX,y:e.clientY};w.setPointerCapture(e.pointerId)});
 document.addEventListener('pointerup',e=>{if(!drag)return;let a=drag;drag=null;let w=document.elementFromPoint(e.clientX,e.clientY)?.closest('.editwidget');if(Math.hypot(e.clientX-a.x,e.clientY-a.y)>12){if(w)swap(a.k,w.dataset.widget)}else if(selected&&selected!==a.k)swap(selected,a.k);else{selected=selected===a.k?null:a.k;render()}});
