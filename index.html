@@ -1068,7 +1068,7 @@ function familyDayEntries(person,date){
       const assigned=item.person||'';
       if(item.date!==date||(key&&householdNameKey(assigned)!==key))continue;
       entries.push({name:item.name,label:collection==='events'?(item.category||'Event'):label,person:assigned,
-        time:item.time||'',done:!!item.done,detail:item.room||item.slot||item.location||'',page});
+        time:item.time||'',done:!!item.done,detail:[item.room||item.slot||item.location,choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '),page});
     }
   }
   for(const item of medicationEntriesForDate(date)){
@@ -1213,6 +1213,18 @@ function saveHouseholdMember(fields){
   save();
   $('family-settings').open=true;
 }
+function choreEstimate(value){
+  if(value==null||value==='')return null;
+  const minutes=Number(value);
+  return Number.isInteger(minutes)&&minutes>=1&&minutes<=1440?minutes:null;
+}
+function choreEstimateField(minutes,label='Estimated minutes (optional)'){
+  return '<label>'+label+'<input name="estimate" type="number" min="1" max="1440" step="1" inputmode="numeric" value="'+
+    (choreEstimate(minutes)??'')+'"></label>';
+}
+function choreEstimateLabel(minutes){
+  return choreEstimate(minutes)===null?'':routeDuration(Number(minutes))+' estimated';
+}
 function choreRewardField(cents){
   return '<label>Allowance value (optional)<input name="reward" type="number" min="0" max="1000" step=".01" inputmode="decimal" value="'+
     (cents?(cents/100).toFixed(2):'')+'"></label>';
@@ -1300,7 +1312,7 @@ function choreFields(item={}){
   return '<label>Chore<input name="name" maxlength="160" required value="'+esc(item.name||'')+'"></label>'+
     householdPersonField(item.person)+'<label>Due date<input name="date" type="date" required value="'+esc(item.date||today())+'"></label>'+
     '<label>Time (optional)<input type="time" name="time" value="'+esc(item.time||'')+'"></label>'+
-    choreRewardField(item.rewardCents);
+    choreEstimateField(item.estimateMinutes)+choreRewardField(item.rewardCents);
 }
 const livingRoomChores=['Dust','Sweep','Mop','Vacuum','Clean baseboards','Clean window sills','Clean door','Clean windows'];
 let chorePickerDate='',chorePickerPerson='',chorePickerSelected=[];
@@ -1351,7 +1363,8 @@ function materializeChoreRotations(dates){
       const index=rotationOccurrence(rule,date),key=rule.id+'|'+date,slot=rule.choice+'|'+date;
       if(index===null||instances.has(key)||booked.has(slot))continue;
       s.chores.push({name:choice.name,room:choice.room,roomChoreId:choice.id,person:rule.people[index%rule.people.length],
-        date,time:'',done:false,rotationId:rule.id,rotationDate:date,rewardCents:rule.rewardCents||0});
+        date,time:'',done:false,rotationId:rule.id,rotationDate:date,rewardCents:rule.rewardCents||0,
+        estimateMinutes:rule.estimateMinutes??choice.estimateMinutes??null,estimateFromTemplate:rule.estimateMinutes==null});
       instances.add(key);
       booked.add(slot);
       changed=true;
@@ -1381,7 +1394,8 @@ function choreRotationFields(rule={}){
     '<label>Start or change on<input name="start" type="date" required min="'+date+'" value="'+(rule.start>date?rule.start:date)+'"></label>'+
     '<label>People in rotation order<textarea name="people" rows="3" maxlength="1950" required placeholder="One name per line">'+esc((rule.people||[]).join('\n'))+'</textarea></label>'+
     '<small>Enter one person to keep the same assignment, or list people in the order they take turns.</small>'+
-    choreRewardField(rule.rewardCents);
+    choreEstimateField(rule.estimateMinutes,'Estimated minutes per turn (optional)')+
+    '<small>Leave blank to use the checklist estimate.</small>'+choreRewardField(rule.rewardCents);
 }
 function choreRotationView(){
   const current=(s.choreRotations||[]).filter(rule=>!rule.end||rule.end>=today());
@@ -1425,7 +1439,8 @@ function saveChoreRotation(id,fields){
     if((rule.choice===choice.id||rule===previous)&&(!rule.end||rule.end>=fields.start))
       endChoreRotation(rule,fields.start);
   }
-  s.choreRotations.push({id:crypto.randomUUID(),choice:choice.id,start:fields.start,frequency:fields.frequency,people:order,rewardCents:choreRewardCents(fields.reward)});
+  s.choreRotations.push({id:crypto.randomUUID(),choice:choice.id,start:fields.start,frequency:fields.frequency,people:order,rewardCents:choreRewardCents(fields.reward),
+    estimateMinutes:choreEstimate(fields.estimate)});
   chorePickerDate=fields.start;
   save();
   $('chore-rotations').open=true;
@@ -1446,7 +1461,8 @@ function roomChoreChoices(includeHidden=false){
     const roomKey=householdNameKey(choice.room);
     const roomSettings=s.choreRoomSettings?.[roomKey],taskSettings=s.choreTemplateSettings?.[choice.id];
     return {...choice,roomKey,originalRoom:choice.room,room:roomSettings?.label||choice.room,name:taskSettings?.label||choice.name,
-      roomHidden:!!roomSettings?.hidden,taskHidden:!!taskSettings?.hidden};
+      roomHidden:!!roomSettings?.hidden,taskHidden:!!taskSettings?.hidden,
+      estimateMinutes:taskSettings&&Object.hasOwn(taskSettings,'estimateMinutes')?taskSettings.estimateMinutes:choice.estimateMinutes??null};
   }).filter(choice=>includeHidden||(!choice.roomHidden&&!choice.taskHidden));
 }
 function choreRoomCustomizer(){
@@ -1466,6 +1482,7 @@ function choreRoomCustomizer(){
         choices.map(choice=>'<details><summary>'+esc(choice.name)+(choice.taskHidden?' · Hidden':'')+'</summary>'+
           form('customize-chore-template','<input type="hidden" name="key" value="'+esc(choice.id)+'">'+
             '<label>Chore name<input name="label" required maxlength="160" value="'+esc(choice.name)+'"></label>'+
+            choreEstimateField(choice.estimateMinutes)+
             '<label><input type="checkbox" name="hidden" '+(choice.taskHidden?'checked':'')+'> Hide chore from checklist</label>','Save checklist chore')+'</details>').join('')+
         '</details>';
     }).join('')+'</details>';
@@ -1481,14 +1498,19 @@ function saveChoreCustomization(action,fields){
     choice.roomKey===selected.roomKey&&choice.id!==selected.id&&householdNameKey(choice.name)===householdNameKey(label));
   if(conflict)return alert('That name is already in use.');
   const name=forRoom?'choreRoomSettings':'choreTemplateSettings';
-  s[name]={...s[name],[fields.key]:{label,hidden:fields.hidden==='on'}};
+  const setting={label,hidden:fields.hidden==='on'};
+  if(!forRoom)setting.estimateMinutes=choreEstimate(fields.estimate);
+  s[name]={...s[name],[fields.key]:setting};
   const affected=choices.filter(choice=>forRoom?choice.roomKey===selected.roomKey:choice.id===selected.id);
   const byId=new Map(affected.map(choice=>[choice.id,choice]));
   for(const item of activePlannerItems(s.chores)){
     const template=byId.get(item.roomChoreId);
     if(!template||item.done)continue;
     if(forRoom&&item.room===template.room)item.room=label;
-    if(!forRoom&&item.name===template.name)item.name=label;
+    if(!forRoom){
+      if(item.name===template.name)item.name=label;
+      if(item.estimateFromTemplate!==false)item.estimateMinutes=setting.estimateMinutes;
+    }
   }
   save();
   $('customize-chore-rooms').open=true;
@@ -1528,7 +1550,7 @@ function roomChoreChecklist(){
       const chores=assigned.get(choice.id);
       const checked=chores||chorePickerSelected.includes(choice.id);
       return '<label><input type="checkbox" name="choices" value="'+esc(choice.id)+'" '+(checked?'checked ':'')+
-        (chores?'disabled ':'')+'> <span>'+esc(choice.name)+
+        (chores?'disabled ':'')+'> <span>'+esc([choice.name,choreEstimateLabel(choice.estimateMinutes)].filter(Boolean).join(' · '))+
         (chores?chores.map(chore=>'<small>'+esc((chore.person||'Unassigned')+' · '+pretty(chore.date)+(chore.done?' · Done':''))+'</small>').join(''):'')+'</span></label>';
     }).join('')+'</fieldset>').join('');
   return '<section aria-labelledby="room-chore-heading"><h3 id="room-chore-heading">Weekly room checklist</h3>'+
@@ -1539,7 +1561,7 @@ function roomChoreChecklist(){
     '<details class="item"><summary>＋ Add a room or checklist chore</summary>'+
       form('add-room-chore','<label>Room<input name="room" list="chore-room-names" maxlength="100" required></label>'+
         '<datalist id="chore-room-names">'+[...groups.values()].map(group=>'<option value="'+esc(group.room)+'"></option>').join('')+'</datalist>'+
-        '<label>Chore<input name="name" maxlength="160" required></label>'+choreRewardField(),'Add to room checklist')+'</details></section>';
+        '<label>Chore<input name="name" maxlength="160" required></label>'+choreEstimateField()+choreRewardField(),'Add to room checklist')+'</details></section>';
 }
 function assignRoomChores(fields,selected){
   const enteredName=fields.person.trim();
@@ -1551,7 +1573,7 @@ function assignRoomChores(fields,selected){
   if(!householdMembers().includes(person))s.familyMembers=[...householdMembers(),person];
   for(const choice of choices){
     const item={name:choice.name,room:choice.room,roomChoreId:choice.id,person,date:fields.date,time:'',done:false,
-      rewardCents:choice.rewardCents||0};
+      rewardCents:choice.rewardCents||0,estimateMinutes:choice.estimateMinutes??null,estimateFromTemplate:true};
     s.chores.push(item);
     recordChoreActivity(item,'assigned');
   }
@@ -1570,7 +1592,8 @@ function addRoomChore(fields){
   if(choices.some(choice=>choice.roomKey===householdNameKey(storedRoom)&&
     householdNameKey(choice.name)===householdNameKey(name)))return alert('That chore is already in this room.');
   s.roomChores??=[];
-  s.roomChores.push({id:crypto.randomUUID(),room:storedRoom,name,rewardCents:choreRewardCents(fields.reward)});
+  s.roomChores.push({id:crypto.randomUUID(),room:storedRoom,name,rewardCents:choreRewardCents(fields.reward),
+    estimateMinutes:choreEstimate(fields.estimate)});
   save();
 }
 function choreWeekSummary(onLists=false){
@@ -1583,7 +1606,7 @@ function choreWeekSummary(onLists=false){
     .sort((a,b)=>a.item.date.localeCompare(b.item.date)||(a.item.time||'99:99').localeCompare(b.item.time||'99:99'));
   if(!rows.length&&!people.length&&!onLists)return '';
   const cards=group=>group.map(({item,index})=>'<div><label class="chore-summary-row"><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+'> <span><strong>'+
-    esc(item.name)+'</strong><small>'+esc([item.room,pretty(item.date)].filter(Boolean).join(' · '))+
+    esc(item.name)+'</strong><small>'+esc([item.room,pretty(item.date),choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '))+
     '</small>'+familyBadge(item.person)+'</span></label>'+choreCompletionTools(item,index)+'</div>').join('');
   const group=(label,items)=>items.length?'<h4>'+label+'</h4>'+cards(items):'';
   const pending=rows.filter(({item})=>!item.done);
@@ -1668,7 +1691,7 @@ function choreChart(){
     [...groups.values()].map(({person,rows})=>'<section class="item"><h3>'+(person==='Unassigned'?esc(person):familyBadge(person))+'</h3>'+
       rows.sort((a,b)=>Number(!!a.item.done)-Number(!!b.item.done)||(a.item.date||'9999').localeCompare(b.item.date||'9999'))
         .map(({item,index})=>'<article><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
-          '> <strong>'+esc(item.name)+'</strong> · '+esc([item.room,pretty(item.date)].filter(Boolean).join(' · '))+'</label>'+
+          '> <strong>'+esc(item.name)+'</strong> · '+esc([item.room,pretty(item.date),choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '))+'</label>'+
           choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+form('chore-chart:'+index,choreFields(item),'Save chore')+
           plannerRemoveButton('chores',index)+'</details></article>').join('')+'</section>').join('')+
     choreActivityView(true)+choreRotationView()+roomChoreChecklist()+choreRoomCustomizer();
@@ -1721,7 +1744,11 @@ function saveHouseholdEntry(action,index,fields){
     entry.index!==Number(index)&&entry.item.roomChoreId===previous.roomChoreId&&(!previous.rotationId||entry.item.date===item.date)))
     return alert('That room chore already has an assignment for this period.');
   const reassigned=key==='chores'&&item.person&&(!previous||previous.person!==item.person);
-  if(key==='chores')item.rewardCents=choreRewardCents(fields.reward);
+  if(key==='chores'){
+    item.rewardCents=choreRewardCents(fields.reward);
+    item.estimateMinutes=choreEstimate(fields.estimate);
+    if(previous?.roomChoreId&&item.estimateMinutes!==(previous.estimateMinutes??null))item.estimateFromTemplate=false;
+  }
   if(previous)Object.assign(previous,item);
   else s[key].push(item);
   if(reassigned)recordChoreActivity(previous||item,'assigned');
