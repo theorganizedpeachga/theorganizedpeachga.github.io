@@ -325,7 +325,7 @@ function todayAtAGlance(){
   const bills=homeUnpaidBillsThisWeek(date),earlier=homeEarlierUnpaidBills(date);
   const care=activePlannerItems(s.care).filter(item=>!item.done&&item.date&&!rxReminderPaused(item)).sort((a,b)=>a.date.localeCompare(b.date));
   const when=item=>item.date===date?'Today':item.date&&item.date<date?'Overdue · '+pretty(item.date):pretty(item.date);
-  const billWhen=bill=>bill.arranged?(bill.date<date?'Arrangement past due · ':'Arranged for ')+pretty(bill.date)+' · Originally due '+pretty(bill.originalDate):when(bill);
+  const billWhen=bill=>bill.arranged?(bill.date<date?'Arrangement past due · ':'Arranged for ')+pretty(bill.date)+' · Originally due '+pretty(bill.originalDate):when(bill)+(bill.paymentArrangement&&!bill.paymentArrangement.date?' · Arrangement noted, no date':'');
   const row=(item,action,detail,amount='')=>'<button class="billrow glance-row planner-tinted"'+plannerAccent(item)+' '+action+'><span><strong>'+
     plannerItemLabel(item)+'</strong><small>'+esc(detail)+'</small></span>'+(amount?'<span>'+esc(amount)+'</span>':'')+'</button>';
   const group=(key,label,items,draw,empty)=>{
@@ -732,31 +732,39 @@ function billArrangementParts(b){
   return {balance,scheduled,plain:balance-scheduled};
 }
 function billArrangementOptions(b,index,remaining){
-  const a=b.paymentArrangement,parts=billArrangementParts(b);
+  const a=b.paymentArrangement,parts=billArrangementParts(b),overdue=remaining>0&&b.date&&b.date<today();
   if(!remaining&&!a)return '';
-  return '<details><summary>'+(a?'Payment arranged for '+esc(pretty(a.date)):'Set a payment arrangement date')+'</summary>'+
-    (a&&parts.scheduled?'<p>'+money(parts.scheduled/100)+' still arranged. Original due date: '+pretty(b.date)+'.</p>':'')+
-    form('bill-arrangement:'+index,'<label>Arranged payment date<input type="date" name="date" value="'+esc(a?.date||'')+'"></label>'+
-      '<label>Amount covered (optional)<input type="number" name="amount" min=".01" step=".01" inputmode="decimal" value="'+(a?.cents==null?'':(a.cents/100).toFixed(2))+'"></label>'+
-      '<small>Enter the date you arranged. A blank amount moves the entire unpaid balance to that week on Home. If you enter part of the amount, the rest stays on the original date. Recorded payments count toward the arrangement first. This does not change your actual bill or contact the lender. Clear the date to remove the arrangement.</small>','Save arrangement')+
-    (billArrangementNotice?.index===index?'<p role="status">'+esc(billArrangementNotice.notice)+'</p>':'')+'</details>';
+  const fields='<label><input type="checkbox" name="arranged" data-arrangement-check '+(a?'checked':'')+'> Arrangement already made</label>'+
+    '<div data-arrangement-fields '+(a?'':'hidden')+'><label>Arranged payment date (optional)<input type="date" name="date" value="'+esc(a?.date||'')+'"></label>'+
+    '<label>Amount covered (optional)<input type="number" name="amount" min=".01" step=".01" inputmode="decimal" value="'+(a?.cents==null?'':(parts.scheduled>0?parts.scheduled/100:a.cents/100).toFixed(2))+'"></label>'+
+    '<small>A date moves that amount to its payday week on Home. With no date, the bill keeps its place. A blank amount means the whole unpaid balance. Peach doesn’t contact the lender or change the original bill.</small></div>';
+  const line=a?(a.date?'<p><strong>Arranged for '+esc(pretty(a.date))+'</strong>'+(parts.scheduled?' · '+money(parts.scheduled/100)+' still arranged':'')+'</p>':'<p>Arrangement noted · No date entered</p>'):'';
+  const notice=billArrangementNotice?.index===index?'<p role="status">'+esc(billArrangementNotice.notice)+'</p>':'';
+  const body=line+form('bill-arrangement:'+index,fields,'Save arrangement')+notice;
+  return overdue?'<section class="item" aria-label="Payment arrangement">'+body+'</section>':
+    '<details><summary>'+(a?'View or edit payment arrangement':'Payment arrangement')+'</summary>'+body+'</details>';
 }
+document.addEventListener('change',event=>{
+  const check=event.target;
+  if(!check.matches('[data-arrangement-check]'))return;
+  const fields=check.form?.querySelector('[data-arrangement-fields]');if(fields)fields.hidden=!check.checked;
+});
 document.addEventListener('submit',event=>{
   const form=event.target,action=form.dataset?.action||'';
   if(!action.startsWith('bill-arrangement:'))return;
   event.preventDefault();event.stopImmediatePropagation();
   const index=Number(action.split(':')[1]),b=s.bills[index];
   if(!b||b.removed||b.statementSuperseded)return;
-  const date=form.elements.date.value,raw=form.elements.amount.value.trim();
+  const active=form.elements.arranged.checked,date=active?form.elements.date.value:'',raw=active?form.elements.amount.value.trim():'';
   const cents=raw?Math.round(Number(raw)*100):null;
   if(date&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<today()))return alert('Choose today or a future arrangement date.');
   if(date&&raw&&(!Number.isSafeInteger(cents)||cents<=0||cents>billArrangementParts(b).balance))return alert('Enter an arrangement amount up to the unpaid balance, or leave it blank.');
   const next={...b};
-  if(date)next.paymentArrangement={date,cents,paidBaseline:Math.round(paid(b)*100)};
+  if(active)next.paymentArrangement={date,cents:date?cents:null,paidBaseline:Math.round(paid(b)*100)};
   else delete next.paymentArrangement;
   const pending={...s,bills:s.bills.map((x,i)=>i===index?next:x)};
   try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}catch{return alert('The arrangement wasn’t saved. Try again.');}
-  s=pending;billArrangementNotice={index,notice:date?'✓ Arrangement saved.':'✓ Arrangement cleared.'};render();
+  s=pending;billArrangementNotice={index,notice:active?'✓ Arrangement saved.':'✓ Arrangement cleared.'};render();
 });
 function billAmountTiles(b,i,remaining,editable=true){
   const pastDue=b.date&&b.date<today()?remaining:0;
