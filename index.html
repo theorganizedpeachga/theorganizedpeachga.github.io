@@ -28,7 +28,7 @@ function plannerRemoveButton(collection,index){
   const item=s[collection][index];
   const action=plannerRemoveAction(collection,item);
   const label=action==='skipped'?'Skip this occurrence':action==='canceled'?'Cancel calendar entry':
-    collection==='bills'?'Remove bill':collection==='lists'&&item.visit?'Remove visit':'Remove item';
+    collection==='bills'?'Remove bill':collection==='chores'?(item.rotationId?'Remove just this date':'Remove chore'):collection==='lists'&&item.visit?'Remove visit':'Remove item';
   return '<button type="button" data-planner-remove="'+collection+':'+index+'">'+label+'</button>';
 }
 function plannerRemovedView(){
@@ -1828,7 +1828,7 @@ function choreFields(item={}){
     choreEstimateField(item.estimateMinutes)+choreRewardField(item.rewardCents)+customChoreRewardField(item.rewardText);
 }
 const livingRoomChores=['Dust','Sweep','Mop','Vacuum','Clean baseboards','Clean window sills','Clean door','Clean windows'];
-let chorePickerDate='',chorePickerPerson='',roomPickNotice='';
+let chorePickerDate='',chorePickerPerson='',roomPickNotice='',roomAssignRepeat='';
 const kitchenChores=['Wash dishes','Wipe counters','Sweep','Mop','Take out trash'];
 const choreFrequencies=['Daily','Weekly','Monthly'];
 function rotationOccurrence(rule,date){
@@ -1880,7 +1880,7 @@ function materializeChoreRotations(dates){
       const index=rotationOccurrence(rule,date),key=rule.id+'|'+date,slot=rule.choice+'|'+date;
       if(index===null||instances.has(key)||booked.has(slot))continue;
       s.chores.push({name:choice.name,room:choice.room,roomChoreId:choice.id,person:rule.people[index%rule.people.length],
-        date,time:'',done:false,rotationId:rule.id,rotationDate:date,rewardCents:rule.rewardCents||0,
+        date,time:'',done:false,rotationId:rule.id,rotationDate:date,repeatFrequency:rule.frequency,rewardCents:rule.rewardCents??choice.rewardCents??0,
         estimateMinutes:rule.estimateMinutes??choice.estimateMinutes??null,estimateFromTemplate:rule.estimateMinutes==null,
         rewardText:rule.rewardText||choice.rewardText||'',rewardFromTemplate:!rule.rewardText});
       instances.add(key);
@@ -1918,8 +1918,9 @@ function choreRotationFields(rule={}){
 function choreRotationView(){
   const current=(s.choreRotations||[]).filter(rule=>!rule.end||rule.end>=today());
   const template=new Map(roomChoreChoices(true).map(choice=>[choice.id,choice]));
-  return '<details class="item" id="chore-rotations"><summary>Chore rotations</summary>'+
-    '<details><summary>＋ Add rotation</summary>'+form('chore-rotation',choreRotationFields(),'Save rotation')+'</details>'+
+  return '<details class="item" id="chore-rotations"><summary>Repeating chores &amp; rotations</summary>'+
+    '<p>Keep the same person on a chore or rotate who does it. Every date has its own checkbox and history.</p>'+
+    '<details><summary>＋ Add a repeating chore or rotation</summary>'+form('chore-rotation',choreRotationFields(),'Save repeating chore')+'</details>'+
     current.map(rule=>{
       const choice=template.get(rule.choice);
       if(!choice)return '';
@@ -1927,7 +1928,7 @@ function choreRotationView(){
         esc(rule.frequency+' · Starts '+pretty(rule.start)+(rule.end?' · Ends '+pretty(rule.end):''))+'</p><p>'+
         esc(rule.people.join(' → '))+'</p><details><summary>Edit rotation</summary>'+
         form('chore-rotation:'+rule.id,choreRotationFields(rule),'Save changes')+
-        '<button type="button" data-stop-rotation="'+esc(rule.id)+'">Stop rotation</button></details></article>';
+        '<button type="button" data-stop-rotation="'+esc(rule.id)+'">Stop future repeats</button></details></article>';
     }).join('')+'</details>';
 }
 function endChoreRotation(rule,date){
@@ -1968,7 +1969,9 @@ document.addEventListener('click',event=>{
   if(!button)return;
   const rule=(s.choreRotations||[]).find(item=>item.id===button.dataset.stopRotation);
   if(!rule)return;
-  endChoreRotation(rule,today());
+  const next=new Date(today()+'T12:00:00');
+  next.setDate(next.getDate()+1);
+  endChoreRotation(rule,dateKey(next));
   save();
   $('chore-rotations').open=true;
 });
@@ -2096,7 +2099,10 @@ function roomChoreChecklist(){
     '<p id="room-pick-status" role="status" tabindex="-1">'+esc(roomPickNotice)+'</p><p><a href="#family-chore-lists">Go to personal lists</a></p>'+
     form('assign-room-chores','<label>Do these chores on<input id="room-chore-date" name="date" type="date" required value="'+esc(date)+'"></label>'+
       '<p class="muted">Week of '+pretty(from)+' – '+pretty(to)+'</p>'+
-      assignmentPersonField(person,'Pick or assign for',true,'room-chore-person')+checklist,'Assign selected chores')+
+      assignmentPersonField(person,'Pick or assign for',true,'room-chore-person')+checklist+
+      '<label>Repeat selected assignments<select id="room-chore-repeat" name="repeat"><option value="">Just once</option>'+
+      choreFrequencies.map(freq=>'<option value="'+freq+'" '+(roomAssignRepeat===freq?'selected':'')+'>'+freq+'</option>').join('')+
+      '</select></label><small>This applies to the checked chores when you tap Assign selected chores. Picks are always one-time.</small>','Assign selected chores')+
     '<details class="item"><summary>＋ Add a room or checklist chore</summary>'+
       form('add-room-chore','<label>Room<input name="room" list="chore-room-names" maxlength="100" required></label>'+
         '<datalist id="chore-room-names">'+[...groups.values()].map(group=>'<option value="'+esc(group.room)+'"></option>').join('')+'</datalist>'+
@@ -2105,6 +2111,8 @@ function roomChoreChecklist(){
 function assignRoomChores(fields,selected,picked=false){
   const enteredName=fields.person.trim();
   if(!enteredName||!fields.date)return alert('Choose a person and a day for these chores.');
+  const repeat=!picked&&choreFrequencies.includes(fields.repeat)?fields.repeat:'';
+  if(repeat&&fields.date<today())return alert('Choose today or a future date to start a repeating chore.');
   const taken=new Set(choresInWeek(fields.date).map(({item})=>item.roomChoreId));
   const choices=roomChoreChoices().filter(choice=>selected.includes(choice.id)&&!taken.has(choice.id));
   if(!choices.length){
@@ -2112,11 +2120,19 @@ function assignRoomChores(fields,selected,picked=false){
     render();
     return false;
   }
+  if(repeat&&choices.some(choice=>(s.choreRotations||[]).some(rule=>rule.choice===choice.id&&(!rule.end||rule.end>=fields.date))))
+    return alert('One of these chores already has a repeating schedule. Update it under Manage repeating chores.');
   const person=assignmentPersonChoices().find(name=>householdNameKey(name)===householdNameKey(enteredName))||enteredName;
   if(!householdMembers().includes(person))s.familyMembers=[...householdMembers(),person];
   for(const choice of choices){
+    let rule;
+    if(repeat){
+      s.choreRotations??=[];
+      rule={id:crypto.randomUUID(),choice:choice.id,start:fields.date,frequency:repeat,people:[person],estimateMinutes:null,rewardText:''};
+      s.choreRotations.push(rule);
+    }
     const item={name:choice.name,room:choice.room,roomChoreId:choice.id,person,date:fields.date,time:'',done:false,
-      pickedFirst:picked,rewardCents:choice.rewardCents||0,estimateMinutes:choice.estimateMinutes??null,estimateFromTemplate:true,
+      ...(rule?{rotationId:rule.id,rotationDate:fields.date,repeatFrequency:repeat}:{}),pickedFirst:picked,rewardCents:choice.rewardCents||0,estimateMinutes:choice.estimateMinutes??null,estimateFromTemplate:true,
       rewardText:choice.rewardText||'',rewardFromTemplate:true};
     s.chores.push(item);
     recordChoreActivity(item,'assigned');
@@ -2129,7 +2145,8 @@ function assignRoomChores(fields,selected,picked=false){
   }else if(s.roomChoreDrafts)delete s.roomChoreDrafts[roomPickKey(person,fields.date)];
   chorePickerDate=fields.date;chorePickerPerson=person;s.lastRoomChorePerson=person;
   const label=choices.length===1?choices[0].name:choices.length+' chores';
-  roomPickNotice=label+' '+(picked?'picked by ':'assigned to ')+person+'.';
+  if(!picked)roomAssignRepeat='';
+  roomPickNotice=label+' '+(picked?'picked by ':'assigned to ')+person+(repeat?' · repeats '+repeat.toLowerCase(): '')+'.';
   save();
   return true;
 }
@@ -2174,6 +2191,10 @@ function choreWeekSummary(onLists=false){
 }
 document.addEventListener('change',event=>{
   const input=event.target;
+  if(input.id==='room-chore-repeat'){
+    roomAssignRepeat=input.value;
+    return;
+  }
   if(input.id==='room-chore-date'&&input.value){
     chorePickerDate=input.value;
     chorePickerPerson=input.form.elements.person.value;
@@ -2485,7 +2506,8 @@ function choreProgressMeter({done,total},label){
 }
 function choreChartTask({item,index,kind}){
   if(kind==='meal')return cookingChoreCard(item,index,true);
-  const detail=esc([pretty(item.date),choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
+  const frequency=item.repeatFrequency||(item.rotationId?(s.choreRotations||[]).find(r=>r.id===item.rotationId)?.frequency:'');
+  const detail=esc([pretty(item.date),frequency?frequency+' repeat':'',choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
   return '<article><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
     '> <span><strong>'+esc(item.name)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':'')+'</span></label>'+
     choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+form('chore-chart:'+index,choreFields(item),'Save chore')+
@@ -2514,7 +2536,7 @@ function choreChart(){
   const progress='<section class="chore-progress-panel" aria-labelledby="family-chore-progress"><h4 id="family-chore-progress">Family progress</h4>'+
     '<p><strong>'+choreCountText(counts)+'</strong></p>'+choreProgressMeter(counts,'Family chores completed')+
     (present?'<p class="muted">Includes unfinished chores from earlier dates.</p>':'')+'</section>';
-  return '<h2 id="family-chore-lists">Family chore chart</h2><p><a href="#room-chore-heading">Pick or assign room chores</a></p>'+choreChartControls(date,range)+progress+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
+  return '<h2 id="family-chore-lists">Family chore chart</h2><p><a href="#room-chore-heading">Pick or assign room chores</a> · <a href="#chore-rotations">Manage repeating chores</a></p>'+choreChartControls(date,range)+progress+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
     form('chore-chart',choreFields({date}),'Save chore')+'</details>'+
     (groups.size?'':'<p>No chores scheduled in this view.</p>')+
     [...groups.values()].map(({person,rows})=>{
