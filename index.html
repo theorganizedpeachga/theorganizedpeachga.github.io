@@ -3,6 +3,11 @@
 .chore-person-title{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;justify-content:space-between;margin:0;padding:.8rem .9rem;border-left:7px solid var(--ch-person);background:color-mix(in srgb,var(--ch-person) 13%,white);color:#30222b}
 .chore-person-title .family-badge{--member-color:var(--ch-person)!important}.chore-person-title small{font-weight:650;color:#51424b}
 .chore-person-rooms{display:grid;gap:.85rem;padding:.8rem}
+.chore-progress-panel{margin:.65rem 0 .9rem;padding:.78rem .9rem;background:#fff6ed;border:1px solid #e8cdbd;border-radius:12px}
+.chore-progress-panel h4,.chore-progress-panel p{margin:.15rem 0 .4rem}
+.chore-progress-meter{display:block;width:100%;height:.8rem;accent-color:#677b50}
+.chore-person-rooms>.chore-progress-meter{accent-color:var(--ch-person)}
+.chore-overdue{color:#8a3027;font-weight:700}
 .chore-room-block{border:1px solid var(--ch-room-line);border-left-width:5px;border-radius:13px;padding:.72rem .75rem;background:var(--ch-room-bg);min-width:0}
 .chore-room-title{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.4rem;margin:0 0 .65rem;font-size:1rem;color:#322535}
 .chore-room-title small{font-weight:600;color:#524752}
@@ -2467,11 +2472,22 @@ function choreChartRoomOptions(){
   const labels=new Set(['Kitchen','Living room','Bathroom','Bedroom','Laundry','Outside',...roomChoreChoices().map(c=>c.room)]);
   return '<datalist id="chore-room-labels">'+[...labels].map(x=>'<option value="'+esc(x)+'"></option>').join('')+'</datalist>';
 }
+function choreIsOverdue(item){return !item.done&&!!item.date&&item.date<today();}
+function choreChartCounts(rows){
+  const done=rows.filter(({item})=>item.done).length;
+  return {done,left:rows.length-done,overdue:rows.filter(({item})=>choreIsOverdue(item)).length,total:rows.length};
+}
+function choreCountText({done,left,overdue}){
+  return done+' done · '+left+' left'+(overdue?' · '+overdue+' overdue':'');
+}
+function choreProgressMeter({done,total},label){
+  return total?'<progress class="chore-progress-meter" aria-label="'+esc(label)+'" value="'+done+'" max="'+total+'">'+done+' of '+total+' done</progress>':'';
+}
 function choreChartTask({item,index,kind}){
   if(kind==='meal')return cookingChoreCard(item,index,true);
   const detail=esc([pretty(item.date),choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
   return '<article><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
-    '> <span><strong>'+esc(item.name)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+'</span></label>'+
+    '> <span><strong>'+esc(item.name)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':'')+'</span></label>'+
     choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+form('chore-chart:'+index,choreFields(item),'Save chore')+
     plannerRemoveButton('chores',index)+'</details></article>';
 }
@@ -2479,12 +2495,13 @@ function choreChart(){
   const groups=new Map();
   const date=chorePickerDate||today();
   const range=choreChartRange(date);
+  const present=range.from<=today()&&today()<=range.to;
   for(const person of householdMembers()){
     const key=householdNameKey(person);
     if(key&&!groups.has(key))groups.set(key,{person,rows:[]});
   }
   for(const row of householdChoreRows()){
-    if(row.item.date&&(row.item.date<range.from||row.item.date>range.to))continue;
+    if(row.item.date&&(row.item.date<range.from||row.item.date>range.to)&&!(present&&choreIsOverdue(row.item)))continue;
     const person=row.item.person?.trim()||'';
     const key=householdNameKey(person);
     if(!groups.has(key))groups.set(key,{person,rows:[]});
@@ -2493,20 +2510,25 @@ function choreChart(){
   const fallback=['#a74973','#277970','#5a56a1','#9b5420','#4d7937','#32698f','#995153'];
   const known=new Set(householdMembers().map(householdNameKey));
   let custom=0;
-  return '<h2 id="family-chore-lists">Family chore chart</h2><p><a href="#room-chore-heading">Pick or assign room chores</a></p>'+choreChartControls(date,range)+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
+  const counts=choreChartCounts([...groups.values()].flatMap(g=>g.rows));
+  const progress='<section class="chore-progress-panel" aria-labelledby="family-chore-progress"><h4 id="family-chore-progress">Family progress</h4>'+
+    '<p><strong>'+choreCountText(counts)+'</strong></p>'+choreProgressMeter(counts,'Family chores completed')+
+    (present?'<p class="muted">Includes unfinished chores from earlier dates.</p>':'')+'</section>';
+  return '<h2 id="family-chore-lists">Family chore chart</h2><p><a href="#room-chore-heading">Pick or assign room chores</a></p>'+choreChartControls(date,range)+progress+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
     form('chore-chart',choreFields({date}),'Save chore')+'</details>'+
     (groups.size?'':'<p>No chores scheduled in this view.</p>')+
     [...groups.values()].map(({person,rows})=>{
       const profile=familyProfile(person),key=householdNameKey(person);
       const color=!person?'#776a71':known.has(key)||Object.hasOwn(s.familyProfiles||{},key)?profile.color:fallback[custom++%fallback.length];
-      const done=rows.filter(row=>row.item.done).length;
+      const personCounts=choreChartCounts(rows);
       return '<section class="chore-person" style="--ch-person:'+color+'"><h3 class="chore-person-title">'+
-        (person?familyBadge(person):'Unassigned')+'<small>'+done+' of '+rows.length+' done</small></h3><div class="chore-person-rooms">'+
+        (person?familyBadge(person):'Unassigned')+'<small>'+choreCountText(personCounts)+'</small></h3><div class="chore-person-rooms">'+
+        choreProgressMeter(personCounts,(person||'Unassigned')+' chores completed')+
         (rows.length?'':'<p class="muted">No chores picked or assigned in this view.</p>')+choreChartRooms(rows).map(room=>{
           const [bg,line]=choreRoomTone(room.key);
-          const open=room.rows.filter(row=>!row.item.done).length;
+          const roomCounts=choreChartCounts(room.rows);
           return '<section class="chore-room-block" style="--ch-room-bg:'+bg+';--ch-room-line:'+line+'"><h4 class="chore-room-title">'+
-            esc(room.label)+'<small>'+open+' left</small></h4><div class="chore-room-items">'+
+            esc(room.label)+'<small>'+choreCountText(roomCounts)+'</small></h4><div class="chore-room-items">'+
             room.rows.sort((a,b)=>Number(!!a.item.done)-Number(!!b.item.done)||(a.item.date||'9999').localeCompare(b.item.date||'9999')||Number(!!b.item.pickedFirst)-Number(!!a.item.pickedFirst))
               .map(choreChartTask).join('')+'</div></section>';
         }).join('')+'</div></section>';
@@ -2569,7 +2591,7 @@ function cookingChoreCard(item,index,withProof=false){
   return '<article class="meal-cook-row"><label><input type="checkbox" data-check="meals:'+index+'" '+(item.done?'checked':'')+
     '> <strong>'+esc(cookingTaskName(item))+'</strong></label><p class="muted">'+
     esc([pretty(item.date),item.slot||'Dinner',item.time?routeClock(routeClockMinutes(item.time)):''].filter(Boolean).join(' · '))+
-    '</p>'+familyBadge(item.person)+mealRecipeDetails(item,index)+(withProof?choreCompletionTools(item,index,'meals'):'')+'</article>';
+    (withProof?(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':''):'')+'</p>'+familyBadge(item.person)+mealRecipeDetails(item,index)+(withProof?choreCompletionTools(item,index,'meals'):'')+'</article>';
 }
 function mealPlanCard(item,index){
   return '<article class="item meal-card"><strong>'+esc(item.name)+'</strong><p>'+
