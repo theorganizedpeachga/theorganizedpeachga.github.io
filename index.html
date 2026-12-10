@@ -207,7 +207,7 @@ document.addEventListener('click',event=>{
   peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.');
   render();
 });
-function home(){return todayAtAGlance()+familyDayView()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done).map(x=>'<div class="item">'+esc(x.name)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
+function home(){return todayAtAGlance()+familyDayView()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item">'+esc(x.name)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
 function swap(a,b){let i=s.widgets.indexOf(a),j=s.widgets.indexOf(b);if(i>=0&&j>=0){[s.widgets[i],s.widgets[j]]=[s.widgets[j],s.widgets[i]];selected=null;save()}}
 document.addEventListener('pointerdown',e=>{let w=e.target.closest('.editwidget');if(!w||e.target.closest('.remove'))return;drag={k:w.dataset.widget,x:e.clientX,y:e.clientY};w.setPointerCapture(e.pointerId)});
 document.addEventListener('pointerup',e=>{if(!drag)return;let a=drag;drag=null;let w=document.elementFromPoint(e.clientX,e.clientY)?.closest('.editwidget');if(Math.hypot(e.clientX-a.x,e.clientY-a.y)>12){if(w)swap(a.k,w.dataset.widget)}else if(selected&&selected!==a.k)swap(selected,a.k);else{selected=selected===a.k?null:a.k;render()}});
@@ -2014,28 +2014,69 @@ function mealPlanView(){
       '<details><summary>Edit meal</summary>'+form('meal-plan:'+index,mealFields(item),'Save meal')+
       plannerRemoveButton('meals',index)+'</details></article>').join('');
 }
+let groceryNotice='',groceryViewDate='';
+function shoppingProduct(raw){
+  if(!raw)return {url:'',store:'',name:''};
+  try{
+    const url=new URL(raw);
+    if(url.protocol!=='https:'||url.username||url.password)return null;
+    const host=url.hostname.replace(/^www\./i,'');
+    const walmart=host==='walmart.com'||host.endsWith('.walmart.com');
+    const slug=walmart?url.pathname.match(/^\/ip\/([^/]+)\/\d+\/?$/)?.[1]:'';
+    const name=slug?decodeURIComponent(slug).replace(/[-_]+/g,' ').trim().slice(0,160):'';
+    return {url:url.href,store:walmart?'Walmart':host,name};
+  }catch{return null;}
+}
+function groceryItemInWeek(item,range){
+  return !item.date||(item.date>=range.from&&item.date<=range.to);
+}
 function groceryFields(item={}){
-  return '<label>Grocery item<input name="name" maxlength="160" required value="'+esc(item.name||'')+'"></label>'+
-    '<label>Quantity (optional)<input name="quantity" maxlength="80" value="'+esc(item.quantity||'')+'"></label>';
+  return '<label>Grocery item<input name="name" maxlength="160" value="'+esc(item.name||'')+'"></label>'+
+    '<label>Quantity (optional)<input name="quantity" maxlength="80" value="'+esc(item.quantity||'')+'"></label>'+
+    '<label>Store (optional)<input name="store" maxlength="100" value="'+esc(item.store||'')+'"></label>'+
+    '<label>Product link (optional)<input name="productUrl" type="url" maxlength="2000" value="'+esc(item.productUrl||'')+'" placeholder="https://…"></label>'+
+    '<label>Shopping date (optional)<input name="date" type="date" value="'+esc(item.date??(groceryViewDate||today()))+'"></label>';
 }
-let groceryNotice='';
 function groceryListView(){
-  return '<section aria-labelledby="groceries-title"><h3 id="groceries-title">Grocery list</h3>'+
-    '<details class="item"><summary>＋ Add grocery item</summary>'+form('grocery-item',groceryFields(),'Save grocery item')+'</details>'+
-    indexedPlannerItems(s.lists).filter(({item})=>item.grocery).sort((a,b)=>Number(!!a.item.done)-Number(!!b.item.done))
-      .map(({item,index})=>'<article class="item"><label><input type="checkbox" data-check="lists:'+index+'" '+(item.done?'checked':'')+
+  const date=groceryViewDate||today(),range=choreWeek(date);
+  const items=indexedPlannerItems(s.lists).filter(({item})=>item.grocery&&groceryItemInWeek(item,range))
+    .sort((a,b)=>Number(!!a.item.done)-Number(!!b.item.done)||(a.item.store||'').localeCompare(b.item.store||''));
+  return '<section aria-labelledby="groceries-title"><h3 id="groceries-title">Grocery & shopping list</h3>'+
+    '<label>Shopping week <input id="grocery-week-date" type="date" value="'+esc(date)+'"></label>'+
+    '<p class="muted">'+pretty(range.from)+' – '+pretty(range.to)+'</p>'+
+    '<details class="item"><summary>＋ Add shopping item</summary>'+form('grocery-item',groceryFields(),'Save shopping item')+'</details>'+
+    (items.length?'':'<p>No items on the shopping list for this week.</p>')+
+    items.map(({item,index})=>{
+      const product=shoppingProduct(item.productUrl||'');
+      return '<article class="item"><label><input type="checkbox" data-check="lists:'+index+'" '+(item.done?'checked':'')+
         '> '+esc(item.name)+(item.quantity?' · '+esc(item.quantity):'')+'</label>'+
-        '<details><summary>Edit grocery item</summary>'+form('grocery-item:'+index,groceryFields(item),'Save grocery item')+
-        plannerRemoveButton('lists',index)+'</details></article>').join('')+'</section>';
+        (item.store?'<p>'+esc(item.store)+'</p>':'')+
+        (product?.url?'<p><a href="'+esc(product.url)+'" target="_blank" rel="noopener noreferrer" aria-label="'+
+          esc('Open product page for '+item.name)+'">Open product page</a></p>':'')+
+        '<details><summary>Edit shopping item</summary>'+form('grocery-item:'+index,groceryFields(item),'Save shopping item')+
+        plannerRemoveButton('lists',index)+'</details></article>';
+    }).join('')+'</section>';
 }
+document.addEventListener('change',event=>{
+  if(event.target.id!=='grocery-week-date'||!event.target.value)return;
+  groceryViewDate=event.target.value;
+  render();
+  $('grocery-week-date').focus({preventScroll:true});
+});
 function saveHouseholdEntry(action,index,fields){
   const key={'chore-chart':'chores','meal-plan':'meals','grocery-item':'lists'}[action];
-  const name=fields.name.trim();
-  if(!name||(!fields.date&&key!=='lists'))return alert('Enter the required details.');
+  const product=key==='lists'?shoppingProduct(fields.productUrl.trim()):null;
+  if(key==='lists'&&!product)return alert('Enter a valid HTTPS product link.');
+  const name=fields.name.trim()||product?.name;
+  if(!name||(!fields.date&&key!=='lists'))return alert('Enter the item name and any required details.');
   const previous=index===undefined?null:s[key][index];
   if(index!==undefined&&(!previous||previous.removed||(key==='lists'&&!previous.grocery)))return;
   const item={name,done:previous?.done??false};
-  if(key==='lists')Object.assign(item,{grocery:true,quantity:fields.quantity.trim()});
+  if(key==='lists'){
+    Object.assign(item,{grocery:true,quantity:fields.quantity.trim(),store:fields.store.trim()||product.store,
+      productUrl:product.url,date:fields.date});
+    if(item.date)groceryViewDate=item.date;
+  }
   else Object.assign(item,{date:fields.date,person:fields.person.trim(),time:fields.time||''});
   if(key==='meals')Object.assign(item,{slot:fields.slot,ingredients:fields.ingredients.trim()});
   if(previous?.roomChoreId&&item.date!==previous.date&&choresInWeek(item.date).some(entry=>
@@ -2057,16 +2098,18 @@ function saveHouseholdEntry(action,index,fields){
 function addMealGroceries(index){
   const meal=s.meals[index];
   if(!meal||meal.removed||!meal.ingredients)return;
-  const existing=new Set(activePlannerItems(s.lists).filter(item=>item.grocery&&!item.done).map(item=>householdNameKey(item.name)));
+  const date=meal.date||today(),range=choreWeek(date);
+  const existing=new Set(activePlannerItems(s.lists).filter(item=>item.grocery&&!item.done&&groceryItemInWeek(item,range)).map(item=>householdNameKey(item.name)));
   let added=0;
   for(const line of meal.ingredients.split(/\r?\n/)){
     const name=line.trim().slice(0,160);
     const key=householdNameKey(name);
     if(!key||existing.has(key))continue;
     existing.add(key);
-    s.lists.push({name,grocery:true,quantity:'',done:false});
+    s.lists.push({name,grocery:true,quantity:'',date,done:false});
     added++;
   }
+  groceryViewDate=date;
   groceryNotice=added?'Added '+added+' '+(added===1?'ingredient':'ingredients')+' to the grocery list.':'Those ingredients are already on the grocery list.';
   save();
 }
