@@ -396,25 +396,30 @@ function agendaLeaveEstimate(date,time,drive,early){
   if(!Number.isFinite(+appointment)||dateKey(appointment)!==date)return null;
   return {appointment,leave:new Date(+appointment-(drive+early)*60000),drive,early};
 }
-function agendaDepartureFile(name,leave){
+function agendaDepartureFile(name,estimate,oneHour,location){
   const asUtc=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d+Z$/,'Z');
-  const title=calendarFileText('Leave for '+name),stamp=asUtc(new Date());
-  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//The Organized Peach//Departure Reminder//EN','CALSCALE:GREGORIAN',
+  const title=calendarFileText(name),stamp=asUtc(new Date());
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//The Organized Peach//Appointment Reminder//EN','CALSCALE:GREGORIAN',
     'BEGIN:VEVENT','UID:'+crypto.randomUUID()+'@theorganizedpeachga.github.io','DTSTAMP:'+stamp,
-    'DTSTART:'+asUtc(leave),'DURATION:PT5M','SUMMARY:'+title,'CLASS:PRIVATE','TRANSP:TRANSPARENT',
-    'BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:PT0S','DESCRIPTION:'+title,'END:VALARM','END:VEVENT','END:VCALENDAR'];
-  return lines.map(calendarFileLine).join('\r\n')+'\r\n';
+    'DTSTART:'+asUtc(estimate.appointment),'DURATION:PT15M','SUMMARY:'+title,'CLASS:PRIVATE','TRANSP:TRANSPARENT'];
+  if(location)lines.push('LOCATION:'+calendarFileText(location));
+  const before=estimate.drive+estimate.early;
+  const alarm=(minutes,description)=>lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:'+(minutes?'-PT'+minutes+'M':'PT0S'),'DESCRIPTION:'+calendarFileText(description),'END:VALARM');
+  alarm(before,'Leave for '+name);
+  if(oneHour&&before!==60)alarm(60,'Appointment in one hour: '+name);
+  return lines.concat('END:VEVENT','END:VCALENDAR').map(calendarFileLine).join('\r\n')+'\r\n';
 }
 function agendaDepartureControls(x){
   if(x.done||x.target!=='Calendar'||(!x.location&&!['Appointment','Route stop'].includes(x.agendaKind))||isAgendaCall(x)||
     !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x.time||''))return '';
   const mapsLink=x.location?'<p><a href="https://maps.apple.com/directions?destination='+encodeURIComponent(String(x.location))+'" target="_blank" rel="noopener noreferrer">Check drive time in Maps</a></p>':'';
-  return '<details data-agenda-departure data-date="'+esc(x.date)+'" data-time="'+esc(x.time)+'" data-name="'+esc(x.name)+'"><summary>When should I leave?</summary>'+
+  return '<details data-agenda-departure data-date="'+esc(x.date)+'" data-time="'+esc(x.time)+'" data-name="'+esc(x.name)+'" data-location="'+esc(x.location||'')+'"><summary>When should I leave?</summary>'+
     mapsLink+'<label>Estimated drive time (minutes)<input type="number" data-departure-drive min="0" max="720" step="1" inputmode="numeric"></label>'+
     '<label>Arrive early by<select data-departure-early>'+[0,5,10,15,20,25,30].map(x=>'<option value="'+x+'" '+(x===10?'selected':'')+'>'+(x?x+' min':'Right on time')+'</option>').join('')+'</select></label>'+
+    '<label><input type="checkbox" data-departure-hour checked> Also remind me one hour before the appointment</label>'+
     '<button type="button" data-calc-agenda-departure>Calculate leave time</button> <button type="button" data-export-agenda-departure>Export Calendar reminder</button>'+
     '<p data-departure-result role="status"></p>'+
-    '<small>Uses the drive time you enter, not live traffic. Add the reminder to your phone calendar and check that alerts are enabled.</small></details>';
+    '<small>Uses the drive time you enter, not live traffic. To use traffic-aware alerts, add the appointment to Apple Calendar with its address and choose Time to Leave there. Check which alerts your Calendar kept.</small></details>';
 }
 document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-calc-agenda-departure],[data-export-agenda-departure]');
@@ -425,11 +430,12 @@ document.addEventListener('click',async event=>{
   const text='Estimated leave time: '+estimate.leave.toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'.';
   const past=+estimate.leave<=Date.now();
   out.textContent=text+(past?' That time has already passed.':'');
-  if(!button.hasAttribute('data-export-agenda-departure')||past)return;
-  const file=new File([agendaDepartureFile(d.name,estimate.leave)],'Peach-leave-time.ics',{type:'text/calendar'});
+  if(!button.hasAttribute('data-export-agenda-departure')||+estimate.appointment<=Date.now())return;
+  const oneHour=v.querySelector('[data-departure-hour]').checked;
+  const file=new File([agendaDepartureFile(d.name,estimate,oneHour,d.location)],'Peach-appointment.ics',{type:'text/calendar'});
   if(navigator.canShare?.({files:[file]})){
     try{
-      await navigator.share({files:[file],title:'Peach leave-time reminder'});
+      await navigator.share({files:[file],title:'Peach appointment and alerts'});
       out.textContent=text+' Add the reminder in your calendar and verify the alert there.';return;
     }catch(err){if(err?.name==='AbortError')return;}
   }
