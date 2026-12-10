@@ -169,7 +169,9 @@ function homeWeekBounds(day){
 }
 function homeBillRows(){
   return indexedPlannerItems(s.bills).filter(({item})=>item.date)
-    .map(({item,index})=>({...item,index,balance:(Math.round(item.amount*100)-Math.round(paid(item)*100))/100}))
+    .flatMap(({item,index})=>{const p=billArrangementParts(item);return [
+      ...(p.plain>0?[{...item,index,balance:p.plain/100}]:[]),
+      ...(p.scheduled>0?[{...item,index,originalDate:item.date,date:item.paymentArrangement.date,balance:p.scheduled/100,arranged:true}]:[])];})
     .filter(item=>item.balance>0).sort((a,b)=>a.date.localeCompare(b.date));
 }
 function homeUnpaidBillsThisWeek(day=today()){
@@ -323,6 +325,7 @@ function todayAtAGlance(){
   const bills=homeUnpaidBillsThisWeek(date),earlier=homeEarlierUnpaidBills(date);
   const care=activePlannerItems(s.care).filter(item=>!item.done&&item.date&&!rxReminderPaused(item)).sort((a,b)=>a.date.localeCompare(b.date));
   const when=item=>item.date===date?'Today':item.date&&item.date<date?'Overdue · '+pretty(item.date):pretty(item.date);
+  const billWhen=bill=>bill.arranged?(bill.date<date?'Arrangement past due · ':'Arranged for ')+pretty(bill.date)+' · Originally due '+pretty(bill.originalDate):when(bill);
   const row=(item,action,detail,amount='')=>'<button class="billrow glance-row planner-tinted"'+plannerAccent(item)+' '+action+'><span><strong>'+
     plannerItemLabel(item)+'</strong><small>'+esc(detail)+'</small></span>'+(amount?'<span>'+esc(amount)+'</span>':'')+'</button>';
   const group=(key,label,items,draw,empty)=>{
@@ -336,8 +339,8 @@ function todayAtAGlance(){
   return '<section aria-labelledby="today-glance"><h2 id="today-glance">Today at a glance</h2><div class="glance-grid">'+
     group('events','Appointments & activities',events,event=>row(event,'data-home-date="'+esc(event.date)+'"',
       [event.date===date?'Today':pretty(event.date),event.time&&new Date(event.date+'T'+event.time).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})].filter(Boolean).join(' · ')),'Nothing scheduled')+
-    group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',when(bill),money(bill.balance)),'No unpaid bills due this payday week')+
-    (earlier.length?group('pastBills','Past due from earlier weeks',earlier,bill=>row(bill,'data-calbill="'+bill.index+'"',when(bill),money(bill.balance)),''):'')+
+    group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),'No unpaid bills due this payday week')+
+    (earlier.length?group('pastBills','Past due from earlier weeks',earlier,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),''):'')+
     group('care','Medication refills & care',care,item=>row(item,'data-page="Care"',
       [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No dated refills or care tasks')+
     '</div></section>';
@@ -721,6 +724,40 @@ function billLeaseSnapshotView(b){
     '<p>'+esc(money(lease.weeklyCents/100)+' weekly draft')+(schedulePhotoValidDate(lease.nextDraft)?' · '+esc('Next draft reported '+pretty(lease.nextDraft)):'')+'</p>'+
     '<small>'+esc((schedulePhotoValidDate(lease.asOf)?'Reported '+pretty(lease.asOf)+'. ':'')+'A weekly draft isn’t a monthly ownership payment. The count is a statement snapshot, not an early payoff quote.')+'</small></div>';
 }
+let billArrangementNotice=null;
+function billArrangementParts(b){
+  const paidCents=Math.round(paid(b)*100),balance=Math.max(0,Math.round(b.amount*100)-paidCents),a=b.paymentArrangement;
+  if(!a?.date||!balance)return {balance,scheduled:0,plain:balance};
+  const scheduled=Number.isSafeInteger(a.cents)?Math.min(balance,Math.max(0,a.cents-Math.max(0,paidCents-(a.paidBaseline||0)))):balance;
+  return {balance,scheduled,plain:balance-scheduled};
+}
+function billArrangementOptions(b,index,remaining){
+  const a=b.paymentArrangement,parts=billArrangementParts(b);
+  if(!remaining&&!a)return '';
+  return '<details><summary>'+(a?'Payment arranged for '+esc(pretty(a.date)):'Set a payment arrangement date')+'</summary>'+
+    (a&&parts.scheduled?'<p>'+money(parts.scheduled/100)+' still arranged. Original due date: '+pretty(b.date)+'.</p>':'')+
+    form('bill-arrangement:'+index,'<label>Arranged payment date<input type="date" name="date" value="'+esc(a?.date||'')+'"></label>'+
+      '<label>Amount covered (optional)<input type="number" name="amount" min=".01" step=".01" inputmode="decimal" value="'+(a?.cents==null?'':(a.cents/100).toFixed(2))+'"></label>'+
+      '<small>Enter the date you arranged. A blank amount moves the entire unpaid balance to that week on Home. If you enter part of the amount, the rest stays on the original date. Recorded payments count toward the arrangement first. This does not change your actual bill or contact the lender. Clear the date to remove the arrangement.</small>','Save arrangement')+
+    (billArrangementNotice?.index===index?'<p role="status">'+esc(billArrangementNotice.notice)+'</p>':'')+'</details>';
+}
+document.addEventListener('submit',event=>{
+  const form=event.target,action=form.dataset?.action||'';
+  if(!action.startsWith('bill-arrangement:'))return;
+  event.preventDefault();event.stopImmediatePropagation();
+  const index=Number(action.split(':')[1]),b=s.bills[index];
+  if(!b||b.removed||b.statementSuperseded)return;
+  const date=form.elements.date.value,raw=form.elements.amount.value.trim();
+  const cents=raw?Math.round(Number(raw)*100):null;
+  if(date&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<today()))return alert('Choose today or a future arrangement date.');
+  if(date&&raw&&(!Number.isSafeInteger(cents)||cents<=0||cents>billArrangementParts(b).balance))return alert('Enter an arrangement amount up to the unpaid balance, or leave it blank.');
+  const next={...b};
+  if(date)next.paymentArrangement={date,cents,paidBaseline:Math.round(paid(b)*100)};
+  else delete next.paymentArrangement;
+  const pending={...s,bills:s.bills.map((x,i)=>i===index?next:x)};
+  try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}catch{return alert('The arrangement wasn’t saved. Try again.');}
+  s=pending;billArrangementNotice={index,notice:date?'✓ Arrangement saved.':'✓ Arrangement cleared.'};render();
+});
 function billAmountTiles(b,i,remaining,editable=true){
   const pastDue=b.date&&b.date<today()?remaining:0;
   const plan=remaining>0?Math.max(0,Number(b.plan)||0):0;
@@ -762,7 +799,7 @@ document.addEventListener('input',event=>{
   const target=event.target;
   if(target.name==='amount'&&target.form?.dataset.action?.startsWith('pay:'))updateBillPaymentPreview(target.form);
 });
-function billCard(b,i){let remaining=Math.max(0,Math.round(b.amount*100)-Math.round(paid(b)*100))/100,pct=Math.max(0,Math.min(100,Math.round(100*paid(b)/(b.amount||1))));return '<article class="compactbill" style="border-left:6px solid '+(styleColor(b.accent)||billStatus(b).color)+'" data-priority="'+i+'"><div class="billheading">'+(s.billOrder==='priority'&&remaining>0?'<button class="grip" type="button" data-priorityhandle="'+i+'" aria-label="Move bill priority">⠿</button>':'')+'<button type="button" class="billbadge" data-iconopen="'+i+'" aria-label="Customize bill color or icon">'+billIcon(b)+'</button><span class="billname"><b>'+esc(b.name)+'</b><small>Due '+pretty(b.date)+'</small>'+(b.endDate?'<small>Final payment: '+esc(b.endDate)+'</small>':'')+paidNextDue(b,remaining)+'</span></div>'+billAmountTiles(b,i,remaining)+'<div style="background:'+billStatus(b).color+';color:#211821;border-radius:9px;padding:9px 12px;margin:8px 0;font-weight:700">'+(paid(b)>=b.amount?'✓ ':'⏰ ')+billStatus(b).label+'</div><div id="iconeditor'+i+'" hidden>'+iconEditor(b,i)+'</div><details id="bill-settings-'+i+'"><summary>Edit bill · payment link & payoff</summary>'+form('billsettings:'+i,'<label>Bill amount<input name="amount" type="number" step=".01" value="'+b.amount+'"></label><label>Due date<input name="date" type="date" value="'+esc(b.date)+'"></label>'+recurrenceFields(b)+billAccountFundingFields(b)+billPayFields(b)+plannerStyleFields(b),'Save bill settings')+plannerRemoveButton('bills',i)+(b.nextCreated?'<small>Next cycle already created; edit that bill for future changes.</small>':'')+'</details>'+billDebtCatchUpView(b,i)+billSetAside(b,remaining)+(s.graph==='Progress circle'?'<div class="billring">'+ring('Paid',pct,'#9b78b8')+'</div>':'<progress max="100" value="'+pct+'"></progress>')+'<div class="billmeta"><span>'+money(paid(b))+' paid</span><span>'+b.payments.length+' payment'+(b.payments.length===1?'':'s')+' recorded</span></div>'+billAllocation(b)+'<div class="billactions"><button data-panel="payment:'+i+'">+ Payment</button><button data-panel="history:'+i+'">View history</button>'+billPayShortcut(b)+'</div>'+(safeBillPayUrl(b.billPayUrl)?'<small class="muted bill-pay-host">'+esc(new URL(b.billPayUrl).hostname)+'</small>':'')+'<div class="billpanel" id="billpanel'+i+'" '+(openBill===i?'':'hidden')+'><div class="paypanel"><h3>Record a payment</h3><form data-action="pay:'+i+'"><div class="payfields"><label>Amount ($)<input name="amount" type="number" inputmode="decimal" min=".01" step=".01" required placeholder="0.00"></label><label>Payment date<input name="date" type="date" required value="'+today()+'"></label></div><p role="status" data-after-bill-payment="'+Math.round(remaining*100)+'">After this payment: '+money(remaining)+' still owed</p><label class="receiptlabel">📎 Attach receipt (optional)<input type="file" name="receipt" accept="image/*,application/pdf"></label><small class="muted">Test files only · photos automatically resized · PDF up to 500 KB · stored on this device</small><button class="primary" '+(remaining===0?'disabled':'')+'>Record payment</button><button type="button" class="secondary" data-fill="'+i+'">Pay remaining '+money(remaining)+'</button></form><details class="planedit"><summary>Edit planned payment</summary>'+form('plan:'+i,field('amount','Planned payment','number'),'Save plan')+'</details></div><div class="historypanel"><h3>Payment history</h3>'+(b.payments.length?b.payments.map((p,j)=>'<div class="historyrow"><span class="billbadge">✓</span><span class="billname">'+pretty(p.date)+'<small>Payment recorded</small></span><strong>'+money(p.amount)+'</strong>'+receipt(p)+attachmentEditor(i,j)+'<button type="button" data-undo="'+i+':'+j+'">Undo</button></div>').join(''):'<p class="muted">No payments recorded yet.</p>')+'</div></div></article>'}
+function billCard(b,i){let remaining=Math.max(0,Math.round(b.amount*100)-Math.round(paid(b)*100))/100,pct=Math.max(0,Math.min(100,Math.round(100*paid(b)/(b.amount||1))));return '<article class="compactbill" style="border-left:6px solid '+(styleColor(b.accent)||billStatus(b).color)+'" data-priority="'+i+'"><div class="billheading">'+(s.billOrder==='priority'&&remaining>0?'<button class="grip" type="button" data-priorityhandle="'+i+'" aria-label="Move bill priority">⠿</button>':'')+'<button type="button" class="billbadge" data-iconopen="'+i+'" aria-label="Customize bill color or icon">'+billIcon(b)+'</button><span class="billname"><b>'+esc(b.name)+'</b><small>Due '+pretty(b.date)+'</small>'+(b.endDate?'<small>Final payment: '+esc(b.endDate)+'</small>':'')+paidNextDue(b,remaining)+'</span></div>'+billAmountTiles(b,i,remaining)+'<div style="background:'+billStatus(b).color+';color:#211821;border-radius:9px;padding:9px 12px;margin:8px 0;font-weight:700">'+(paid(b)>=b.amount?'✓ ':'⏰ ')+billStatus(b).label+'</div><div id="iconeditor'+i+'" hidden>'+iconEditor(b,i)+'</div><details id="bill-settings-'+i+'"><summary>Edit bill · payment link & payoff</summary>'+form('billsettings:'+i,'<label>Bill amount<input name="amount" type="number" step=".01" value="'+b.amount+'"></label><label>Due date<input name="date" type="date" value="'+esc(b.date)+'"></label>'+recurrenceFields(b)+billAccountFundingFields(b)+billPayFields(b)+plannerStyleFields(b),'Save bill settings')+plannerRemoveButton('bills',i)+(b.nextCreated?'<small>Next cycle already created; edit that bill for future changes.</small>':'')+'</details>'+billArrangementOptions(b,i,remaining)+billDebtCatchUpView(b,i)+billSetAside(b,remaining)+(s.graph==='Progress circle'?'<div class="billring">'+ring('Paid',pct,'#9b78b8')+'</div>':'<progress max="100" value="'+pct+'"></progress>')+'<div class="billmeta"><span>'+money(paid(b))+' paid</span><span>'+b.payments.length+' payment'+(b.payments.length===1?'':'s')+' recorded</span></div>'+billAllocation(b)+'<div class="billactions"><button data-panel="payment:'+i+'">+ Payment</button><button data-panel="history:'+i+'">View history</button>'+billPayShortcut(b)+'</div>'+(safeBillPayUrl(b.billPayUrl)?'<small class="muted bill-pay-host">'+esc(new URL(b.billPayUrl).hostname)+'</small>':'')+'<div class="billpanel" id="billpanel'+i+'" '+(openBill===i?'':'hidden')+'><div class="paypanel"><h3>Record a payment</h3><form data-action="pay:'+i+'"><div class="payfields"><label>Amount ($)<input name="amount" type="number" inputmode="decimal" min=".01" step=".01" required placeholder="0.00"></label><label>Payment date<input name="date" type="date" required value="'+today()+'"></label></div><p role="status" data-after-bill-payment="'+Math.round(remaining*100)+'">After this payment: '+money(remaining)+' still owed</p><label class="receiptlabel">📎 Attach receipt (optional)<input type="file" name="receipt" accept="image/*,application/pdf"></label><small class="muted">Test files only · photos automatically resized · PDF up to 500 KB · stored on this device</small><button class="primary" '+(remaining===0?'disabled':'')+'>Record payment</button><button type="button" class="secondary" data-fill="'+i+'">Pay remaining '+money(remaining)+'</button></form><details class="planedit"><summary>Edit planned payment</summary>'+form('plan:'+i,field('amount','Planned payment','number'),'Save plan')+'</details></div><div class="historypanel"><h3>Payment history</h3>'+(b.payments.length?b.payments.map((p,j)=>'<div class="historyrow"><span class="billbadge">✓</span><span class="billname">'+pretty(p.date)+'<small>Payment recorded</small></span><strong>'+money(p.amount)+'</strong>'+receipt(p)+attachmentEditor(i,j)+'<button type="button" data-undo="'+i+':'+j+'">Undo</button></div>').join(''):'<p class="muted">No payments recorded yet.</p>')+'</div></div></article>'}
 let priorityDrag=null,prioritySelected=null;
 function movePriority(from,to){if(from===to)return;let item=s.bills.splice(from,1)[0];s.bills.splice(to,0,item);openBill=null;prioritySelected=null;save()}
 document.addEventListener('pointerdown',e=>{let h=e.target.closest('[data-priorityhandle]');if(!h)return;priorityDrag={i:+h.dataset.priorityhandle,x:e.clientX,y:e.clientY};h.setPointerCapture(e.pointerId)});
@@ -1110,7 +1147,7 @@ function nextBillCycleDate(bill){
   const date=nextDate(bill);
   return date&&(!bill.endDate||date<=bill.endDate)?date:'';
 }
-function renewBills(){let changed=false;for(let b of [...s.bills]){if(b.nextCreated||(b.removed&&b.removed!=='skipped'))continue;let date=nextBillCycleDate(b);if(!date)continue;let lead=new Date(date+'T12:00:00');lead.setDate(lead.getDate()-Number(b.remind??7));let due=lead.getFullYear()+'-'+String(lead.getMonth()+1).padStart(2,'0')+'-'+String(lead.getDate()).padStart(2,'0');if(today()>=due){b.nextCreated=true;let next={...b,uid:crypto.randomUUID(),date,plan:0,payments:[],nextCreated:false,anchor:b.anchor||Number(b.date.slice(-2))};delete next.removed;s.bills.push(next);changed=true}}if(changed){try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{}}}
+function renewBills(){let changed=false;for(let b of [...s.bills]){if(b.nextCreated||(b.removed&&b.removed!=='skipped'))continue;let date=nextBillCycleDate(b);if(!date)continue;let lead=new Date(date+'T12:00:00');lead.setDate(lead.getDate()-Number(b.remind??7));let due=lead.getFullYear()+'-'+String(lead.getMonth()+1).padStart(2,'0')+'-'+String(lead.getDate()).padStart(2,'0');if(today()>=due){b.nextCreated=true;let next={...b,uid:crypto.randomUUID(),date,plan:0,payments:[],nextCreated:false,anchor:b.anchor||Number(b.date.slice(-2))};delete next.removed;delete next.paymentArrangement;s.bills.push(next);changed=true}}if(changed){try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{}}}
 let calDay=null,calMonth=null;
 function dateKey(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function calendarMapLinks(location){
