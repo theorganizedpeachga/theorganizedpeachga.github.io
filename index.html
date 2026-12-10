@@ -735,9 +735,9 @@ function billArrangementOptions(b,index,remaining){
   const a=b.paymentArrangement,parts=billArrangementParts(b),overdue=remaining>0&&b.date&&b.date<today();
   if(!remaining&&!a)return '';
   const fields='<label><input type="checkbox" name="arranged" data-arrangement-check '+(a?'checked':'')+'> Arrangement already made</label>'+
-    '<div data-arrangement-fields '+(a?'':'hidden')+'><label>Arranged payment date (optional)<input type="date" name="date" value="'+esc(a?.date||'')+'"></label>'+
+    '<div data-arrangement-fields '+(a?'':'hidden')+'><label>Date you agreed to pay<input type="date" name="date" '+(a?'required ':'')+'value="'+esc(a?.date||'')+'"></label>'+
     '<label>Amount covered (optional)<input type="number" name="amount" min=".01" step=".01" inputmode="decimal" value="'+(a?.cents==null?'':(parts.scheduled>0?parts.scheduled/100:a.cents/100).toFixed(2))+'"></label>'+
-    '<small>A date moves that amount to its payday week on Home. With no date, the bill keeps its place. A blank amount means the whole unpaid balance. Peach doesn’t contact the lender or change the original bill.</small></div>';
+    '<small>The date moves that amount to its payday week on Home. A blank amount means the whole unpaid balance. Peach doesn’t contact the lender or change the original bill.</small></div>';
   const line=a?(a.date?'<p><strong>Arranged for '+esc(pretty(a.date))+'</strong>'+(parts.scheduled?' · '+money(parts.scheduled/100)+' still arranged':'')+'</p>':'<p>Arrangement noted · No date entered</p>'):'';
   const notice=billArrangementNotice?.index===index?'<p role="status">'+esc(billArrangementNotice.notice)+'</p>':'';
   const body=line+form('bill-arrangement:'+index,fields,'Save arrangement')+notice;
@@ -748,6 +748,7 @@ document.addEventListener('change',event=>{
   const check=event.target;
   if(!check.matches('[data-arrangement-check]'))return;
   const fields=check.form?.querySelector('[data-arrangement-fields]');if(fields)fields.hidden=!check.checked;
+  const date=check.form?.elements.namedItem('date');if(date)date.required=check.checked;
 });
 document.addEventListener('submit',event=>{
   const form=event.target,action=form.dataset?.action||'';
@@ -757,6 +758,7 @@ document.addEventListener('submit',event=>{
   if(!b||b.removed||b.statementSuperseded)return;
   const active=form.elements.arranged.checked,date=active?form.elements.date.value:'',raw=active?form.elements.amount.value.trim():'';
   const cents=raw?Math.round(Number(raw)*100):null;
+  if(active&&!date)return alert('Enter the date you agreed to pay before saving the arrangement.');
   if(date&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<today()))return alert('Choose today or a future arrangement date.');
   if(date&&raw&&(!Number.isSafeInteger(cents)||cents<=0||cents>billArrangementParts(b).balance))return alert('Enter an arrangement amount up to the unpaid balance, or leave it blank.');
   const next={...b};
