@@ -1659,7 +1659,7 @@ function refillDates(pickedUp,supplyDays,leadDays){
   return {runsOut:dateKey(runsOut),date:dateKey(reminder)};
 }
 const medicationPeriods=[['morning','Morning'],['afternoon','Afternoon'],['evening','Evening']];
-let medicationOpenPerson='';
+let medicationOpenPerson='',medicationPriceOpenId='';
 function medicationPhoneNumber(value){
   const raw=String(value||'').trim(), digits=raw.replace(/[().\s-]/g,'');
   return /^\+?\d{7,15}$/.test(digits)?digits:'';
@@ -1700,6 +1700,68 @@ function medicationLabelView(item){
   if(item.photoFile)return '<details><summary>View label photo</summary><button type="button" data-med-label="'+esc(item.id)+'">Open label photo</button><div class="med-label-preview"></div></details>';
   return '';
 }
+function rxPriceFieldsFromLabel(raw){
+  const text=String(raw||'').slice(0,18000);
+  const name=text.match(/^\s*(?:drug|medication)(?: name)?\s*:\s*([a-z][a-z0-9 ()+\-]{0,78})\s*$/im)?.[1]?.trim()||'';
+  const strength=text.match(/^\s*strength\s*:\s*(\d+(?:\.\d+)?\s*(?:mcg|mg|g|units?|%)(?:\s*\/\s*(?:\d+\s*)?mL)?)\s*$/im)?.[1]?.trim()||'';
+  const qty=text.match(/^\s*(?:qty\.?|quantity)\s*:?\s*(\d{1,5}(?:\.\d{1,2})?)(?:\s+(?:tablets?|capsules?|mL|grams?|g))?\s*$/im)?.[1]||'';
+  return {name,strength,qty};
+}
+function medicationPriceView(item){
+  return '<details class="item" data-rx-prices '+(item.id===medicationPriceOpenId?'open':'')+'><summary>Compare pharmacy prices</summary>'+
+    '<p>Check the exact medication, form, strength and quantity against the label. Use your ZIP code to compare nearby pharmacies.</p>'+
+    '<label>Search medication <input data-rx-price-field="name" maxlength="160" value="'+esc(item.name)+'"></label>'+
+    '<label>Form (for example, tablet) <input data-rx-price-field="form" maxlength="70"></label>'+
+    '<label>Strength on label <input data-rx-price-field="strength" maxlength="70"></label>'+
+    '<label>Quantity on label <input data-rx-price-field="qty" inputmode="decimal" maxlength="12"></label>'+
+    '<label>ZIP code <input data-rx-price-field="zip" inputmode="numeric" autocomplete="off" maxlength="5"></label>'+
+    (item.photoFile||item.photo?.data?'<button type="button" data-rx-read="'+esc(item.id)+'">Read price details from saved label</button>':'')+
+    '<p><button type="button" data-rx-copy>Copy medication name</button></p>'+
+    '<p role="status" data-rx-price-status></p>'+
+    '<p><a href="https://www.goodrx.com/search" target="_blank" rel="noopener noreferrer">Open GoodRx</a> · <a href="https://www.singlecare.com/drug-price-look-up-tool" target="_blank" rel="noopener noreferrer">Open SingleCare</a></p>'+
+    '<p class="muted">Peach does not send these fields or the label to either site. Enter only the confirmed search details there. The prices they show are not your insurance copay. Check your plan or ask the pharmacy to compare.</p></details>';
+}
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-rx-read],[data-rx-copy]');
+  if(!button)return;
+  const panel=button.closest('[data-rx-prices]');
+  const status=panel.querySelector('[data-rx-price-status]');
+  const field=key=>panel.querySelector('[data-rx-price-field="'+key+'"]');
+  if(button.hasAttribute('data-rx-copy')){
+    const name=field('name').value.trim();
+    if(!name){status.textContent='Enter the medication name first.';return;}
+    try{await navigator.clipboard.writeText(name);status.textContent='Medication name copied. Paste it into your price search.';}
+    catch{status.textContent='Could not copy automatically. You can select and copy the medication name.';}
+    return;
+  }
+  const item=(s.medicationPlans||[]).find(m=>m.id===button.dataset.rxRead);
+  if(!item)return;
+  let worker;
+  button.disabled=true;status.textContent='Reading the label on this device…';
+  try{
+    let photo=item.photoFile?await choreVideoStorage('get',item.photoFile):null;
+    if(!photo&&typeof item.photo?.data==='string'&&/^data:image\/(?:png|jpeg|webp);base64,/i.test(item.photo.data)){
+      const parts=item.photo.data.split(',',2);
+      const bytes=Uint8Array.from(atob(parts[1]),c=>c.charCodeAt(0));
+      photo=new Blob([bytes],{type:parts[0].slice(5).split(';')[0]});
+    }
+    if(!photo)throw Error('No label');
+    const [engine,image]=await Promise.all([schedulePhotoEngine(),resizeSchedulePhoto(photo)]);
+    if(!button.isConnected)return;
+    worker=await engine.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',cacheMethod:'none'});
+    const result=await worker.recognize(image);
+    if(!button.isConnected)return;
+    const draft=rxPriceFieldsFromLabel(result?.data?.text);
+    let filled=0;
+    for(const key of ['name','strength','qty'])if(draft[key]&&!field(key).value.trim()){field(key).value=draft[key];filled++;}
+    status.textContent=filled?'Check the suggested details against the label before searching.':'Peach didn’t find additional labeled details. Read the exact strength and quantity from the label.';
+  }catch{
+    if(button.isConnected)status.textContent='Could not read the photo. Enter the price-search details from the label.';
+  }finally{
+    if(worker)await worker.terminate().catch(()=>{});
+    if(button.isConnected)button.disabled=false;
+  }
+});
 function medicationRecordCard(item){
   return '<article class="item medication-record"><h4>'+esc(item.name)+'</h4>'+
     (item.dose?'<p><strong>Dose:</strong> '+esc(item.dose)+'</p>':'<p class="muted">Dose not entered</p>')+
@@ -1711,7 +1773,7 @@ function medicationRecordCard(item){
       '<p class="muted">'+esc(medicationPeriods.filter(([key])=>item.times?.[key]).map(([key,label])=>label+' '+routeClock(routeClockMinutes(item.times[key]))).join(' · '))+'</p>':''))+
     (item.instructions?'<p class="visit-note">'+esc(item.instructions)+'</p>':'')+
     medicationContact('Prescriber',item.prescriber,item.prescriberPhone)+medicationContact('Pharmacy',item.pharmacy,item.pharmacyPhone)+
-    medicationLabelView(item)+'<details><summary>Edit medication</summary>'+
+    medicationLabelView(item)+medicationPriceView(item)+'<details><summary>Edit medication</summary>'+
     form('medication-plan:'+item.id,medicationFields(item),'Save medication')+'</details></article>';
 }
 const careInteractionFixtures=Object.freeze({
@@ -1933,6 +1995,7 @@ async function saveMedicationPlan(id,fields){
   }
   s.medicationPlans=medicationPlans;
   medicationOpenPerson=householdNameKey(person);
+  if(!previous)medicationPriceOpenId=item.id;
   if(previous?.photoFile&&previous.photoFile!==item.photoFile)choreVideoStorage('delete',previous.photoFile).catch(()=>{});
   render();
 }
