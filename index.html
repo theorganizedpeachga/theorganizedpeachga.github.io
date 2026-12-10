@@ -2095,6 +2095,59 @@ function savedMealRecipeView(){
       mealRecipeDetails(recipe,null,true)+'<button type="button" data-plan-recipe="'+i+'">Plan this recipe</button></details>').join(''):
       '<p>No recipes saved yet. Use Plan a meal to add your first one.</p>')+'</details>';
 }
+function ingredientMatchKey(raw){
+  const measures=/^(?:a|an|of|cups?|tablespoons?|tbsp|tbs|teaspoons?|tsp|ounces?|oz|pounds?|lbs?|grams?|g|kilograms?|kg|millilit(?:er|re)s?|ml|lit(?:er|re)s?|cans?|bags?|bottles?|boxes?|packages?|packs?|jars?|stalks?|cloves?|heads?|bunch(?:es)?|pinch(?:es)?|dash(?:es)?|slices?)\s+/i;
+  let text=String(raw||'').toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g,' ')
+    .split(/[,;]/,1)[0]
+    .replace(/^[•*\-\s]+/,'')
+    .replace(/^(?:(?:\d+(?:[.,]\d+)?(?:\s*[\/⁄]\s*\d+)?|[¼½¾⅐-⅞])(?:\s*[-–]\s*)?\s*)+/,'')
+    .trim();
+  while(measures.test(text))text=text.replace(measures,'');
+  text=text.replace(/^(?:(?:great value|marketside|kroger|simple truth|private selection)\s+)+/,'')
+    .replace(/^(?:fresh|organic)\s+/,'')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:oz|ounces?|lb|lbs|pounds?|g|kg|ml|l|ct|count|pack)\b.*$/,'')
+    .replace(/\s+(?:divided|to taste|as needed|finely chopped|minced|diced|chopped|shredded|grated|drained|rinsed)\s*$/,'')
+    .replace(/[^a-z0-9\s'-]/g,' ').replace(/\s+/g,' ').trim();
+  const aliases={'tortilla':'tortillas','egg':'eggs','avocado':'avocados','onions':'onion','tomatoes':'tomato','potatoes':'potato','carrots':'carrot','lemons':'lemon','limes':'lime','scallion':'green onion','scallions':'green onion','green onions':'green onion'};
+  return aliases[text]||text;
+}
+function boughtMealIngredients(range){
+  return new Set(activePlannerItems(s.lists)
+    .filter(item=>item.grocery&&item.done&&groceryItemInWeek(item,range))
+    .map(item=>ingredientMatchKey(item.name)).filter(Boolean));
+}
+function cookingSuggestions(range){
+  const bought=boughtMealIngredients(range);
+  const rows=mealRecipeList().flatMap((recipe,index)=>{
+    const seen=new Set(), matched=[],missing=[];
+    for(const line of recipeParts(recipe.ingredients)){
+      if(/\boptional\b/i.test(line))continue;
+      const key=ingredientMatchKey(line);
+      if(!key||seen.has(key))continue;
+      seen.add(key);
+      (bought.has(key)?matched:missing).push(line);
+    }
+    return seen.size?[{recipe,index,matched,missing,ratio:matched.length/seen.size}]:[];
+  }).sort((a,b)=>b.ratio-a.ratio||a.missing.length-b.missing.length||a.recipe.name.localeCompare(b.recipe.name));
+  return {bought,rows};
+}
+function cookingSuggestionsView(range){
+  const {bought,rows}=cookingSuggestions(range);
+  const recipeMatches=rows.filter(row=>row.matched.length>0);
+  const cards=recipeMatches.slice(0,6).map(({recipe,index,matched,missing})=>
+    '<article class="item"><strong>'+esc(recipe.name)+'</strong><p>'+
+    (missing.length?esc(matched.length+' of '+(matched.length+missing.length)+' ingredients matched'):'All listed ingredients matched')+
+    '</p>'+ (missing.length?'<p class="meal-lines"><strong>Check for:</strong> '+esc(missing.join(' • '))+'</p>':'')+
+    '<button type="button" data-plan-recipe="'+index+'">Plan this recipe</button></article>').join('');
+  return '<details class="item"><summary>What can I cook?</summary>'+
+    '<p>Matches your saved recipes to grocery items you checked off for '+esc(pretty(range.from)+' – '+pretty(range.to))+
+    '. Double-check quantities and what’s still in your kitchen.</p>'+
+    (!rows.length?'<p>Save a recipe with ingredients first.</p>':!bought.size?
+      '<p>Check off the groceries you bought to see recipe matches.</p>':
+      !recipeMatches.length?'<p>No saved recipes match the items checked off this week yet.</p>':cards)+
+    '<button type="button" data-meal-open-groceries data-page="Lists">Review this week’s groceries</button></details>';
+}
 function mealPlanView(){
   const date=mealViewDate||today(), range=choreWeek(date);
   const meals=indexedPlannerItems(s.meals).sort((a,b)=>(a.item.date||'9999').localeCompare(b.item.date||'9999')||
@@ -2102,7 +2155,7 @@ function mealPlanView(){
   const other=meals.filter(({item})=>!item.date||item.date<range.from||item.date>range.to);
   return '<h2>Meal planner</h2><p>Choose the night and the cook. Assigned meals can appear in Chores automatically.</p>'+
     '<label>Meal plan week <input id="meal-week-date" type="date" value="'+esc(date)+'"></label>'+
-    '<details class="item" id="plan-meal-form"><summary>＋ Plan a meal</summary>'+form('meal-plan',mealFields(),'Save meal')+'</details>'+savedMealRecipeView()+
+    '<details class="item" id="plan-meal-form"><summary>＋ Plan a meal</summary>'+form('meal-plan',mealFields(),'Save meal')+'</details>'+savedMealRecipeView()+cookingSuggestionsView(range)+
     '<button type="button" data-meal-open-groceries data-page="Lists">Open grocery &amp; shopping list</button>'+mealShopLinks()+
     '<section class="meal-week" aria-label="Meals this week">'+dateRangeDays(range).map(day=>{
       const rows=meals.filter(({item})=>item.date===day);
@@ -2179,6 +2232,7 @@ function groceryListView(){
   return '<section aria-labelledby="groceries-title"><h3 id="groceries-title">Grocery & shopping list</h3>'+
     '<label>Shopping week <input id="grocery-week-date" type="date" value="'+esc(date)+'"></label>'+
     '<p class="muted">'+pretty(range.from)+' – '+pretty(range.to)+'</p>'+mealShopLinks()+
+    '<p class="muted">Check off groceries after you buy them to get suggestions in Meals.</p>'+
     '<details class="item"><summary>＋ Add shopping item</summary>'+form('grocery-item',groceryFields(),'Save shopping item')+'</details>'+
     (items.length?'':'<p>No items on the shopping list for this week.</p>')+
     items.map(({item,index})=>{
