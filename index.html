@@ -1468,7 +1468,7 @@ function regularLoanEstimate(b){
   const l=b.loan;if(!l)return '';
   const frequency=({Weekly:52,'Every two weeks':26,'Twice monthly':24,Monthly:12,Quarterly:4,Yearly:1})[b.repeat];
   const base=amortizeRegularLoan(l.principal,l.apr,frequency,l.pi);
-  if(!base)return '<p>For a payment estimate, enter the current lender principal, fixed APR, payment frequency, and regular principal + interest payment. The payment must cover interest.</p>';
+  if(!base)return '<p>For a payment estimate, enter the current lender principal, fixed annual interest rate, payment frequency, and regular principal + interest payment. The payment must cover interest.</p>';
   const completed=Number.isFinite(l.baseline)&&b.loanGroup?Math.max(0,s.bills.filter(x=>x.loanGroup===b.loanGroup&&!x.removed&&x.amount>0&&paid(x)>=x.amount).length-l.baseline):0;
   const pending=base.slice(completed),next=pending[0];
   const estimated=completed?(base[Math.min(completed,base.length)-1]?.remaining??0)/100:l.principal;
