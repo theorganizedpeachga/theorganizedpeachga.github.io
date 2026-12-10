@@ -257,12 +257,56 @@ function paintPeachImportPreview(target,preview){
         (duplicate?' · Duplicate skipped':overlap?' · ⚠ Time overlaps another calendar event':'')+'</label></div>';
     }).join('')+'</fieldset><button type="button" id="peach-import-save">Import selected entries</button><p role="status" id="peach-import-status"></p>';
 }
+function leaseImportName(name){
+  return String(name||'').normalize('NFKC').toLowerCase().replace(/['’]/g,'').replace(/\s+/g,' ').trim();
+}
+function validatePeachLeaseImport(data){
+  const x=data.leaseUpdate;
+  if(data.version!==1||data.entries||!x||typeof x.name!=='string'||!x.name.trim()||x.name.length>160||
+    !Number.isSafeInteger(x.weeklyCents)||x.weeklyCents<=0||x.weeklyCents>999999999||
+    !Number.isInteger(x.completed)||!Number.isInteger(x.total)||x.completed<0||x.total<1||x.total<x.completed||x.total>1200||
+    !schedulePhotoValidDate(x.asOf)||!schedulePhotoValidDate(x.nextDraft))throw new Error('This lease update is missing valid amounts, dates, or ownership counts.');
+  return {name:x.name.trim(),weeklyCents:x.weeklyCents,completed:x.completed,total:x.total,asOf:x.asOf,nextDraft:x.nextDraft};
+}
+function peachLeaseUpdateCandidates(){
+  return indexedPlannerItems(s.bills).filter(({item})=>item.repeat==='Weekly'&&paid(item)===0);
+}
+function paintLeaseImport(target,lease){
+  const choices=peachLeaseUpdateCandidates();
+  const matched=choices.find(({item})=>leaseImportName(item.name)===leaseImportName(lease.name)&&item.date===lease.nextDraft);
+  target.innerHTML='<fieldset><legend>Review update for '+esc(lease.name)+'</legend>'+
+    '<p>'+esc(money(lease.weeklyCents/100)+' weekly draft · next reported '+pretty(lease.nextDraft))+'</p>'+
+    '<p>'+esc(lease.completed+' of '+lease.total+' monthly ownership payments reported on '+pretty(lease.asOf))+'</p>'+
+    '<p>This changes the weekly amount and adds a dated ownership count. It doesn’t mark payments made, change due dates, or set an early payoff amount.</p>'+
+    (choices.length?'<label>Existing weekly bill<select id="peach-lease-target"><option value="">Choose the bill to update</option>'+
+      choices.map(({item,index})=>'<option value="'+index+'" '+(matched?.index===index?'selected':'')+'>'+esc(item.name+' · '+pretty(item.date)+' · '+money(item.amount))+'</option>').join('')+
+      '</select></label><button type="button" id="peach-lease-save">Update this bill</button>':'<p>No unpaid weekly bills yet. Add your weekly bill under Money → Bills first, then paste this update again.</p>')+
+    '<p role="status" id="peach-import-status"></p></fieldset>';
+}
+function leaseUpdatedBills(bills,index,lease){
+  const target=bills[index];
+  if(!target||target.removed||target.repeat!=='Weekly'||paid(target)!==0)return null;
+  const name=leaseImportName(target.name);
+  const snapshot={weeklyCents:lease.weeklyCents,completed:lease.completed,total:lease.total,asOf:lease.asOf,nextDraft:lease.nextDraft};
+  return bills.map(bill=>{
+    if(bill.removed||bill.repeat!=='Weekly'||leaseImportName(bill.name)!==name||bill.date<target.date)return bill;
+    if(paid(bill)!==0)return bill;
+    const amount=lease.weeklyCents/100;
+    return {...bill,amount,plan:Math.min(Number(bill.plan)||0,amount),leaseSnapshot:snapshot};
+  });
+}
 function peachReviewImportText(raw,input,target){
   let text=String(raw||'').trim();
   if(!text)throw new Error('Paste the bill list here first.');
   if(text.length>256000)throw new Error('Use import text under 256 KB.');
   const fenced=text.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);
   if(fenced)text=fenced[1].trim();
+  const parsed=JSON.parse(text);
+  if(parsed&&Object.hasOwn(parsed,'leaseUpdate')){
+    const lease=validatePeachLeaseImport(parsed);
+    peachImportPreview={input,lease};
+    paintLeaseImport(target,lease);return;
+  }
   const entries=peachImportEntries(text);
   peachImportPreview={input,entries,archiveBills:false,rows:[],omitted:new Set()};
   paintPeachImportPreview(target,peachImportPreview);
@@ -308,6 +352,17 @@ document.addEventListener('click',event=>{
     try{peachReviewImportText(input.value,input,target);}
     catch(error){target.textContent=error instanceof SyntaxError?'Copy the entire bill list, including the opening and closing braces, then paste it here.':error.message;}
     return;
+  }
+  if(event.target.closest('#peach-lease-save')&&peachImportPreview?.input.isConnected&&peachImportPreview.lease){
+    const choice=$('peach-lease-target')?.value,status=$('peach-import-status'),lease=peachImportPreview.lease;
+    if(!/^\d+$/.test(choice||'')){status.textContent='Choose the existing weekly bill to update.';return;}
+    const bill=s.bills[Number(choice)],bills=leaseUpdatedBills(s.bills,Number(choice),lease);
+    if(!bills){status.textContent='That bill changed. Review the import again.';return;}
+    if(!confirm('Update '+bill.name+' and its future unpaid weekly entries to '+money(lease.weeklyCents/100)+'? No payment will be recorded.'))return;
+    const pending={...s,bills};
+    try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}
+    catch{status.textContent='Peach couldn’t save that update. Your bill is unchanged.';return;}
+    s=pending;peachImportPreview=null;peachImportNotice='Updated '+bill.name+'. No payment was recorded.';render();return;
   }
   if(!event.target.closest('#peach-import-save')||!peachImportPreview?.input.isConnected)return;
   const panel=$('peach-import-preview');
@@ -453,7 +508,14 @@ function billPayShortcut(b){
 document.addEventListener('change',e=>{
   if(e.target.matches('[data-billpay-preset]')&&e.target.value)e.target.form.elements.billPayUrl.value=e.target.value;
 });
-function billCard(b,i){let remaining=Math.max(0,b.amount-paid(b)),pct=Math.max(0,Math.min(100,Math.round(100*paid(b)/(b.amount||1))));return '<article class="compactbill" style="border-left:6px solid '+(styleColor(b.accent)||billStatus(b).color)+'" data-priority="'+i+'"><div class="billheading">'+(s.billOrder==='priority'&&remaining>0?'<button class="grip" type="button" data-priorityhandle="'+i+'" aria-label="Move bill priority">⠿</button>':'')+'<button type="button" class="billbadge" data-iconopen="'+i+'" aria-label="Customize bill color or icon">'+billIcon(b)+'</button><span class="billname"><b>'+esc(b.name)+'</b><small>Due '+pretty(b.date)+'</small>'+(b.endDate?'<small>Final payment: '+esc(b.endDate)+'</small>':'')+paidNextDue(b,remaining)+'</span><span class="billtotal"><small>Total bill</small><strong>'+money(b.amount)+'</strong></span></div>' +loanCard(b)+(payoffRemaining(b)!==null?'<div class="tile">Estimated payoff remaining<strong>'+money(payoffRemaining(b))+'</strong><small>Assumes all recorded payments reduce payoff; verify lender balance.</small></div>':'')+'<div style="background:'+billStatus(b).color+';color:#211821;border-radius:9px;padding:9px 12px;margin:8px 0;font-weight:700">'+(paid(b)>=b.amount?'✓ ':'⏰ ')+billStatus(b).label+'</div><div id="iconeditor'+i+'" hidden>'+iconEditor(b,i)+'</div><details><summary>Edit bill · payment link & payoff</summary>'+form('billsettings:'+i,'<label>Bill amount<input name="amount" type="number" step=".01" value="'+b.amount+'"></label><label>Due date<input name="date" type="date" value="'+esc(b.date)+'"></label>'+recurrenceFields(b)+billPayFields(b)+plannerStyleFields(b),'Save bill settings')+plannerRemoveButton('bills',i)+(b.nextCreated?'<small>Next cycle already created; edit that bill for future changes.</small>':'')+'</details><div class="billthree">'+(remaining===0?tile('Status','✓ Paid in full'):'<button type="button" class="tile" data-editplan="'+i+'" aria-label="Edit planned payment">'+(b.plan>0?'Planned ✎<strong>'+money(b.plan)+'</strong>':'+ Add plan')+'</button>')+tile('Paid',money(paid(b)))+tile('Still owed',money(remaining))+'</div>'+billSetAside(b,remaining)+(s.graph==='Progress circle'?'<div class="billring">'+ring('Paid',pct,'#9b78b8')+'</div>':'<progress max="100" value="'+pct+'"></progress>')+'<div class="billmeta"><span>'+pct+'% paid</span><span>'+b.payments.length+' payment'+(b.payments.length===1?'':'s')+' recorded</span></div>'+billAllocation(b)+'<div class="billactions"><button data-panel="payment:'+i+'">+ Payment</button><button data-panel="history:'+i+'">View history</button>'+billPayShortcut(b)+'</div>'+(safeBillPayUrl(b.billPayUrl)?'<small class="muted bill-pay-host">'+esc(new URL(b.billPayUrl).hostname)+'</small>':'')+'<div class="billpanel" id="billpanel'+i+'" '+(openBill===i?'':'hidden')+'><div class="paypanel"><h3>Record a payment</h3><form data-action="pay:'+i+'"><div class="payfields"><label>Amount ($)<input name="amount" type="number" inputmode="decimal" min=".01" step=".01" required placeholder="0.00"></label><label>Payment date<input name="date" type="date" required value="'+today()+'"></label></div><label class="receiptlabel">📎 Attach receipt (optional)<input type="file" name="receipt" accept="image/*,application/pdf"></label><small class="muted">Test files only · photos automatically resized · PDF up to 500 KB · stored on this device</small><button class="primary" '+(remaining===0?'disabled':'')+'>Record payment</button><button type="button" class="secondary" data-fill="'+i+'">Pay remaining '+money(remaining)+'</button></form><details class="planedit"><summary>Edit planned payment</summary>'+form('plan:'+i,field('amount','Planned payment','number'),'Save plan')+'</details></div><div class="historypanel"><h3>Payment history</h3>'+(b.payments.length?b.payments.map((p,j)=>'<div class="historyrow"><span class="billbadge">✓</span><span class="billname">'+pretty(p.date)+'<small>Payment recorded</small></span><strong>'+money(p.amount)+'</strong>'+receipt(p)+attachmentEditor(i,j)+'<button type="button" data-undo="'+i+':'+j+'">Undo</button></div>').join(''):'<p class="muted">No payments recorded yet.</p>')+'</div></div></article>'}
+function billLeaseSnapshotView(b){
+  const lease=b.leaseSnapshot;
+  if(!lease||!Number.isInteger(lease.completed)||!Number.isInteger(lease.total)||lease.total<lease.completed||!Number.isSafeInteger(lease.weeklyCents))return '';
+  return '<div class="item"><h3>Lease ownership progress</h3><p><strong>'+esc(lease.completed+' of '+lease.total+' monthly ownership payments')+'</strong> · '+esc((lease.total-lease.completed)+' remaining on the ownership plan')+'</p>'+
+    '<p>'+esc(money(lease.weeklyCents/100)+' weekly draft')+(schedulePhotoValidDate(lease.nextDraft)?' · '+esc('Next draft reported '+pretty(lease.nextDraft)):'')+'</p>'+
+    '<small>'+esc((schedulePhotoValidDate(lease.asOf)?'Reported '+pretty(lease.asOf)+'. ':'')+'A weekly draft isn’t a monthly ownership payment. The count is a statement snapshot, not an early payoff quote.')+'</small></div>';
+}
+function billCard(b,i){let remaining=Math.max(0,b.amount-paid(b)),pct=Math.max(0,Math.min(100,Math.round(100*paid(b)/(b.amount||1))));return '<article class="compactbill" style="border-left:6px solid '+(styleColor(b.accent)||billStatus(b).color)+'" data-priority="'+i+'"><div class="billheading">'+(s.billOrder==='priority'&&remaining>0?'<button class="grip" type="button" data-priorityhandle="'+i+'" aria-label="Move bill priority">⠿</button>':'')+'<button type="button" class="billbadge" data-iconopen="'+i+'" aria-label="Customize bill color or icon">'+billIcon(b)+'</button><span class="billname"><b>'+esc(b.name)+'</b><small>Due '+pretty(b.date)+'</small>'+(b.endDate?'<small>Final payment: '+esc(b.endDate)+'</small>':'')+paidNextDue(b,remaining)+'</span><span class="billtotal"><small>Total bill</small><strong>'+money(b.amount)+'</strong></span></div>' +loanCard(b)+billLeaseSnapshotView(b)+(payoffRemaining(b)!==null?'<div class="tile">Estimated payoff remaining<strong>'+money(payoffRemaining(b))+'</strong><small>Assumes all recorded payments reduce payoff; verify lender balance.</small></div>':'')+'<div style="background:'+billStatus(b).color+';color:#211821;border-radius:9px;padding:9px 12px;margin:8px 0;font-weight:700">'+(paid(b)>=b.amount?'✓ ':'⏰ ')+billStatus(b).label+'</div><div id="iconeditor'+i+'" hidden>'+iconEditor(b,i)+'</div><details><summary>Edit bill · payment link & payoff</summary>'+form('billsettings:'+i,'<label>Bill amount<input name="amount" type="number" step=".01" value="'+b.amount+'"></label><label>Due date<input name="date" type="date" value="'+esc(b.date)+'"></label>'+recurrenceFields(b)+billPayFields(b)+plannerStyleFields(b),'Save bill settings')+plannerRemoveButton('bills',i)+(b.nextCreated?'<small>Next cycle already created; edit that bill for future changes.</small>':'')+'</details><div class="billthree">'+(remaining===0?tile('Status','✓ Paid in full'):'<button type="button" class="tile" data-editplan="'+i+'" aria-label="Edit planned payment">'+(b.plan>0?'Planned ✎<strong>'+money(b.plan)+'</strong>':'+ Add plan')+'</button>')+tile('Paid',money(paid(b)))+tile('Still owed',money(remaining))+'</div>'+billSetAside(b,remaining)+(s.graph==='Progress circle'?'<div class="billring">'+ring('Paid',pct,'#9b78b8')+'</div>':'<progress max="100" value="'+pct+'"></progress>')+'<div class="billmeta"><span>'+pct+'% paid</span><span>'+b.payments.length+' payment'+(b.payments.length===1?'':'s')+' recorded</span></div>'+billAllocation(b)+'<div class="billactions"><button data-panel="payment:'+i+'">+ Payment</button><button data-panel="history:'+i+'">View history</button>'+billPayShortcut(b)+'</div>'+(safeBillPayUrl(b.billPayUrl)?'<small class="muted bill-pay-host">'+esc(new URL(b.billPayUrl).hostname)+'</small>':'')+'<div class="billpanel" id="billpanel'+i+'" '+(openBill===i?'':'hidden')+'><div class="paypanel"><h3>Record a payment</h3><form data-action="pay:'+i+'"><div class="payfields"><label>Amount ($)<input name="amount" type="number" inputmode="decimal" min=".01" step=".01" required placeholder="0.00"></label><label>Payment date<input name="date" type="date" required value="'+today()+'"></label></div><label class="receiptlabel">📎 Attach receipt (optional)<input type="file" name="receipt" accept="image/*,application/pdf"></label><small class="muted">Test files only · photos automatically resized · PDF up to 500 KB · stored on this device</small><button class="primary" '+(remaining===0?'disabled':'')+'>Record payment</button><button type="button" class="secondary" data-fill="'+i+'">Pay remaining '+money(remaining)+'</button></form><details class="planedit"><summary>Edit planned payment</summary>'+form('plan:'+i,field('amount','Planned payment','number'),'Save plan')+'</details></div><div class="historypanel"><h3>Payment history</h3>'+(b.payments.length?b.payments.map((p,j)=>'<div class="historyrow"><span class="billbadge">✓</span><span class="billname">'+pretty(p.date)+'<small>Payment recorded</small></span><strong>'+money(p.amount)+'</strong>'+receipt(p)+attachmentEditor(i,j)+'<button type="button" data-undo="'+i+':'+j+'">Undo</button></div>').join(''):'<p class="muted">No payments recorded yet.</p>')+'</div></div></article>'}
 let priorityDrag=null,prioritySelected=null;
 function movePriority(from,to){if(from===to)return;let item=s.bills.splice(from,1)[0];s.bills.splice(to,0,item);openBill=null;prioritySelected=null;save()}
 document.addEventListener('pointerdown',e=>{let h=e.target.closest('[data-priorityhandle]');if(!h)return;priorityDrag={i:+h.dataset.priorityhandle,x:e.clientX,y:e.clientY};h.setPointerCapture(e.pointerId)});
