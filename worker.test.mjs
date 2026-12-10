@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import app,{Watch} from './worker.mjs';
+import {min,route} from './core.mjs';
+test('private state, bounded synthetic watcher, one record, cancellation', async t=>{
+  const items=new Map();let timer=null;let requestCount=0;
+  const db={get:async k=>items.get(k),put:async(k,v)=>items.set(k,v),delete:async k=>items.delete(k),transaction:async f=>f(db),setAlarm:async n=>timer=n,deleteAlarm:async()=>timer=null};
+  const env={PILOT_CODE:'fake-authorization-token-used-only-in-tests',GOOGLE_ROUTES_KEY:'fake-network-test-key',VAPID_PUBLIC_KEY:'fake-pub',VAPID_PRIVATE_KEY:'fake-priv',VAPID_SUBJECT:'mailto:test@example.invalid'};
+  const watcher=new Watch({storage:db},env);
+  env.WATCH={idFromName:()=>0,get:()=>watcher};
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    requestCount++;assert.equal(url,'https://routes.googleapis.com/directions/v2:computeRoutes');
+    const body=JSON.parse(init.body);assert.equal(body.origin.address,route.origin);assert.equal(body.destination.address,route.destination);assert.equal(body.routingPreference,'TRAFFIC_AWARE');
+    return Response.json({routes:[{duration:'1200s'}]});
+  });
+  const base='https://peach-pilot.example',headers={Authorization:'Bearer '+env.PILOT_CODE,Origin:base};
+  const req=(path,opt={})=>app.fetch(new Request(base+path,opt),env);
+  assert.equal((await req('/api/state')).status,401);
+  assert.equal((await req('/api/stop',{method:'POST',headers:{...headers,Origin:'https://unrelated.example'}})).status,403);
+  const arrival=Date.now()+min(40);
+  const body=JSON.stringify({arrival,early:10,subscription:{endpoint:'https://web.push.apple.com/demo',keys:{p256dh:'A'.repeat(87),auth:'A'.repeat(22)}}});
+  const a=await req('/api/start',{method:'POST',headers,body});
+  assert.equal(a.status,200);assert.equal((await a.json()).leave,arrival-min(30));
+  assert.equal((await req('/api/start',{method:'POST',headers,body})).status,409);
+  const state=(await (await req('/api/state',{headers})).json()).watch;
+  assert.equal(state.leave,arrival-min(30));assert.equal(state.subscription,undefined);assert.ok(timer);
+  assert.equal((await req('/api/stop',{method:'POST',headers})).status,200);
+  assert.equal((await (await req('/api/state',{headers})).json()).watch,null);assert.equal(timer,null);
+  assert.equal(requestCount,1);
+});
