@@ -412,17 +412,21 @@ function agendaDepartureFile(name,estimate,oneHour,location){
 function agendaDepartureControls(x){
   if(x.done||x.target!=='Calendar'||(!x.location&&!['Appointment','Route stop'].includes(x.agendaKind))||isAgendaCall(x)||
     !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x.time||''))return '';
+  if(x.date<today())return '';
+  const canSave=x.source==='events'&&Number.isInteger(x.index)&&!x.seriesOriginalDate;
+  const plan=x.travelPlan||{},estimate=agendaLeaveEstimate(x.date,x.time,plan.drive,plan.early);
+  const clock=estimate?estimate.leave.toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
   const mapsLink=x.location?'<p><a href="https://maps.apple.com/directions?destination='+encodeURIComponent(String(x.location))+'" target="_blank" rel="noopener noreferrer">Check drive time in Maps</a></p>':'';
-  return '<details data-agenda-departure data-date="'+esc(x.date)+'" data-time="'+esc(x.time)+'" data-name="'+esc(x.name)+'" data-location="'+esc(x.location||'')+'"><summary>When should I leave?</summary>'+
-    mapsLink+'<label>Estimated drive time (minutes)<input type="number" data-departure-drive min="0" max="720" step="1" inputmode="numeric"></label>'+
-    '<label>Arrive early by<select data-departure-early>'+[0,5,10,15,20,25,30].map(x=>'<option value="'+x+'" '+(x===10?'selected':'')+'>'+(x?x+' min':'Right on time')+'</option>').join('')+'</select></label>'+
-    '<label><input type="checkbox" data-departure-hour checked> Also remind me one hour before the appointment</label>'+
-    '<button type="button" data-calc-agenda-departure>Calculate leave time</button> <button type="button" data-export-agenda-departure>Export Calendar reminder</button>'+
+  return '<details data-agenda-departure data-date="'+esc(x.date)+'" data-time="'+esc(x.time)+'" data-name="'+esc(x.name)+'" data-location="'+esc(x.location||'')+'" '+(canSave?'data-travel-event="'+x.index+'"':'')+'><summary>When should I leave?'+(clock?' · '+esc(clock)+'*':'')+'</summary>'+
+    mapsLink+'<label>Estimated drive time (minutes)<input type="number" data-departure-drive min="0" max="720" step="1" inputmode="numeric" value="'+(Number.isInteger(plan.drive)?plan.drive:'')+'"></label>'+
+    '<label>Arrive early by<select data-departure-early>'+[0,5,10,15,20,25,30].map(x=>'<option value="'+x+'" '+(x===(plan.early??10)?'selected':'')+'>'+(x?x+' min':'Right on time')+'</option>').join('')+'</select></label>'+
+    '<label><input type="checkbox" data-departure-hour '+(plan.oneHour!==false?'checked':'')+'> Also remind me one hour before the appointment</label>'+
+    '<button type="button" data-calc-agenda-departure>Calculate leave time</button> '+(canSave?'<button type="button" data-save-agenda-departure>Save leave plan</button> ':'')+'<button type="button" data-export-agenda-departure>Export Calendar reminder</button>'+
     '<p data-departure-result role="status"></p>'+
-    '<small>Uses the drive time you enter, not live traffic. To use traffic-aware alerts, add the appointment to Apple Calendar with its address and choose Time to Leave there. Check which alerts your Calendar kept.</small></details>';
+    '<small>*Estimate using the drive time you enter, not live traffic. To use traffic-aware alerts, add the appointment to Apple Calendar with its address and choose Time to Leave there. Check which alerts your Calendar kept.</small></details>';
 }
 document.addEventListener('click',async event=>{
-  const button=event.target.closest('[data-calc-agenda-departure],[data-export-agenda-departure]');
+  const button=event.target.closest('[data-calc-agenda-departure],[data-save-agenda-departure],[data-export-agenda-departure]');
   if(!button)return;
   const v=button.closest('[data-agenda-departure]'),d=v.dataset,drive=v.querySelector('[data-departure-drive]'),early=v.querySelector('[data-departure-early]'),out=v.querySelector('[data-departure-result]');
   const estimate=drive.value!==''&&drive.validity.valid?agendaLeaveEstimate(d.date,d.time,Number(drive.value),Number(early.value)):null;
@@ -430,8 +434,17 @@ document.addEventListener('click',async event=>{
   const text='Estimated leave time: '+estimate.leave.toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'.';
   const past=+estimate.leave<=Date.now();
   out.textContent=text+(past?' That time has already passed.':'');
-  if(!button.hasAttribute('data-export-agenda-departure')||+estimate.appointment<=Date.now())return;
   const oneHour=v.querySelector('[data-departure-hour]').checked;
+  if(button.hasAttribute('data-save-agenda-departure')){
+    const index=Number(d.travelEvent),entry=s.events[index];
+    if(d.travelEvent==null||!entry||entry.removed||entry.date!==d.date||entry.time!==d.time)return;
+    const next={...s,events:s.events.map((x,i)=>i===index?{...x,travelPlan:{drive:estimate.drive,early:estimate.early,oneHour}}:x)};
+    try{localStorage.setItem('peach-web-test',JSON.stringify(next));}catch{out.textContent='The leave plan wasn’t saved. Try again.';return;}
+    s=next;
+    v.querySelector('summary').textContent='When should I leave? · '+estimate.leave.toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'*';
+    out.textContent=text+' Leave plan saved in Peach. Use Export Calendar reminder to set a phone alert.';return;
+  }
+  if(!button.hasAttribute('data-export-agenda-departure')||+estimate.appointment<=Date.now())return;
   const file=new File([agendaDepartureFile(d.name,estimate,oneHour,d.location)],'Peach-appointment.ics',{type:'text/calendar'});
   if(navigator.canShare?.({files:[file]})){
     try{
@@ -1613,7 +1626,8 @@ function calendarEntryTools(entry){
   if(entry.fulfillmentId)return rxFulfillmentContactView(rxFulfillmentPharmacy(entry))+rxFulfillmentControls(entry)+' <button type="button" data-page="Care">Open Care to reschedule</button>';
   if(entry.kind==='Planned payment')return '<button type="button" data-open-payment-plans>See planned payments in Bills</button>';
   if(entry.billProjection)return s.bills[entry.bill]?.removed?'':'<button type="button" data-calbill="'+entry.bill+'">View recurring bill</button>';
-  if(entry.seriesOriginalDate)return '<button type="button" data-calseries="'+esc(entry.seriesOriginalDate)+'">Go to original event to edit</button>';
+  const departure=entry.source==='events'?agendaDepartureControls({...entry,target:'Calendar',agendaKind:entry.dayPlanKind||entry.kind}):'';
+  if(entry.seriesOriginalDate)return '<button type="button" data-calseries="'+esc(entry.seriesOriginalDate)+'">Go to original event to edit</button>'+departure;
   const source=entry.bill!==undefined?'bills':entry.source;
   if(!source)return '';
   const index=entry.bill??entry.index;
@@ -1632,7 +1646,7 @@ function calendarEntryTools(entry){
   return (bill?'<button data-calbill="'+index+'">View bill</button>':'')+
     '<details><summary>Edit '+(bill?'bill':event?'event':'reminder')+'</summary>'+
     form('calendar-edit:'+source+':'+index,fields,'Save changes')+plannerRemoveButton(source,index)+'</details>'+
-    (event&&item.category!=='Reminder'?eventMediaView(item,index)+followUpForm(item):'')+
+    departure+(event&&item.category!=='Reminder'?eventMediaView(item,index)+followUpForm(item):'')+
     (attached.length?'<details><summary>Payment attachments ('+attached.length+')</summary>'+
       attached.map(payment=>'<div>'+pretty(payment.date)+receipt(payment)+'</div>').join('')+'</details>':'');
 }
