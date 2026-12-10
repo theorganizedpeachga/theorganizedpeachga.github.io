@@ -766,11 +766,69 @@ async function statementFileText(file){
     urls.forEach(url=>URL.revokeObjectURL(url));
   }
 }
+const loanPeriodsPerYear=Object.freeze({Weekly:52,'Every two weeks':26,Monthly:12,Quarterly:4,Yearly:1});
+function estimatedLoanLastDate(first,repeat,count,anchor){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(first||'')||!Number.isSafeInteger(count)||count<1)return '';
+  const d=new Date(first+'T12:00:00');
+  if(!Number.isFinite(+d)||dateKey(d)!==first)return '';
+  if(repeat==='Weekly'||repeat==='Every two weeks')d.setDate(d.getDate()+(count-1)*(repeat==='Weekly'?7:14));
+  else if(repeat==='Monthly'||repeat==='Quarterly'||repeat==='Yearly'){
+    const day=anchor||d.getDate(),n=({Monthly:1,Quarterly:3,Yearly:12})[repeat];
+    d.setDate(1);d.setMonth(d.getMonth()+(count-1)*n);
+    d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));
+  }else return '';
+  return dateKey(d);
+}
+function loanStatementTiming(text){
+  const source=String(text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(0,1200);
+  const repeats=new Set(),dates=new Set();
+  for(let i=0;i<source.length;i++){
+    const line=source[i],next=source[i+1]||'';
+    const freq=line.match(/^(?:payment|repayment) frequency\s*:?\s*(.*)$/i);
+    if(freq){
+      const value=(freq[1]||next).toLowerCase().trim();
+      const mapped={weekly:'Weekly',biweekly:'Every two weeks','bi-weekly':'Every two weeks','every two weeks':'Every two weeks',monthly:'Monthly',quarterly:'Quarterly',yearly:'Yearly',annually:'Yearly'}[value];
+      if(mapped)repeats.add(mapped);
+    }
+    if(/^monthly principal (?:and|&|\+) interest(?: payment)?\b/i.test(line))repeats.add('Monthly');
+    const due=line.match(/^next (?:payment )?due date\s*:?\s*(.*)$/i)||line.match(/^payment due date\s*:?\s*(.*)$/i);
+    if(!due)continue;
+    let value=(due[1]||next).trim();
+    const m=value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if(m)value=m[3]+'-'+m[1].padStart(2,'0')+'-'+m[2].padStart(2,'0');
+    if(estimatedLoanLastDate(value,'Monthly',1))dates.add(value);
+  }
+  return {repeat:repeats.size===1?[...repeats][0]:'',date:dates.size===1?[...dates][0]:''};
+}
+function previewLoanDraft(form,block){
+  const out=block.querySelector('[data-loan-preview-status]');
+  if(!out)return;
+  const value=k=>form.elements.namedItem(k)?.value?.trim()||'';
+  const timing=block._loanTiming||{};
+  const repeat=timing.repeat||value('repeat'),frequency=loanPeriodsPerYear[repeat];
+  const first=timing.date||value('date');
+  const principal=value('loan_principal'),rate=value('loan_apr'),pi=value('loan_pi');
+  const missing=[];
+  if(principal==='')missing.push('current principal');if(rate==='')missing.push('interest rate');
+  if(pi==='')missing.push('regular principal + interest payment');if(!frequency)missing.push('a repeating payment frequency');
+  if(missing.length){out.textContent='To estimate payoff, add '+missing.join(', ')+'.';return;}
+  const rows=amortizeRegularLoan(Number(principal),Number(rate),frequency,Number(pi));
+  if(!rows){out.textContent='This payment doesn’t produce a reliable payoff estimate. Check the loan amounts, interest rate, and payment frequency.';return;}
+  if(!rows.length){out.textContent='Estimated payments left: 0. Confirm the payoff with your lender.';return;}
+  const last=first&&first>=today()?estimatedLoanLastDate(first,repeat,rows.length):'';
+  let result='Estimate: '+rows.length+' '+repeat.toLowerCase()+(rows.length===1?' payment':' payments')+' left.';
+  result+=last?' Estimated payoff: '+new Date(last+'T12:00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'})+' (first payment '+pretty(first)+').':' Enter the next upcoming due date to estimate a payoff month.';
+  if((timing.repeat&&timing.repeat!==value('repeat'))||(timing.date&&timing.date!==value('date')))result+=' Preview uses the statement’s schedule. Review the bill schedule before saving.';
+  out.textContent=result;
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-preview-loan-draft]');if(button)previewLoanDraft(button.form,button.closest('[data-loan-prefill]'));
+});
 function loanImportFields(){
-  return '<details><summary>Prefill from a loan statement (optional)</summary><p>Choose a PDF with selectable text or a plain text file, or paste the relevant lines. Peach reads it on this device and never uploads the statement. Review all fields before saving.</p>'+
+  return '<details data-loan-prefill><summary>Prefill from a loan statement (optional)</summary><p>Choose a PDF with selectable text or a plain text file, or paste the relevant lines. Peach reads it on this device and never uploads the statement. Review all fields before saving.</p>'+
     '<label>Loan statement<input type="file" data-loan-statement-file accept=".pdf,.txt,application/pdf,text/plain"></label>'+
     '<label>Or paste statement text<textarea data-loan-statement-text rows="3" maxlength="40000" placeholder="Principal balance, interest rate, principal + interest payment…"></textarea></label>'+
-    '<button type="button" data-read-loan-statement>Fill blank loan fields</button><p data-loan-import-status role="status"></p></details>';
+    '<button type="button" data-read-loan-statement>Fill blank loan fields</button><p data-loan-import-status role="status"></p><button type="button" data-preview-loan-draft>Preview payoff estimate</button><p data-loan-preview-status role="status"></p></details>';
 }
 document.addEventListener('click',async event=>{
   const btn=event.target.closest('[data-read-loan-statement]');if(!btn)return;
@@ -779,7 +837,8 @@ document.addEventListener('click',async event=>{
   if(!input.files.length&&!paste.value.trim()){status.textContent='Choose a statement or paste its text first.';return;}
   btn.disabled=true;status.textContent='Reading the statement on this device…';
   try{
-    const values=parseLoanStatement(paste.value.trim()||await statementFileText(input.files[0]));
+    const statement=paste.value.trim()||await statementFileText(input.files[0]);
+    const values=parseLoanStatement(statement);block._loanTiming=loanStatementTiming(statement);
     if(!form.isConnected)return;
     const filled=[];
     for(const [key,value] of Object.entries(values)){
@@ -788,6 +847,7 @@ document.addEventListener('click',async event=>{
     }
     if(filled.length){form.elements.namedItem('loanEnabled').checked=true;status.textContent='Filled '+filled.join(', ')+'. Check the entries, then save. Nothing has been saved yet.';}
     else status.textContent=Object.keys(values).length?'The matching fields were already filled. Nothing changed.':'No clear loan amounts found. Paste the exact labeled lines or fill in the fields manually.';
+    previewLoanDraft(form,block);
   }catch(err){status.textContent=err?.name==='PasswordException'?'This PDF is password-protected. Paste the relevant text or enter the fields manually.':err?.message?.startsWith('The PDF reader')||err?.message?.startsWith('Calculator')||err?.message?.startsWith('This looks')||err?.message?.startsWith('Choose')||err?.message?.startsWith('Pick')?err.message:'Couldn’t read that PDF on this device. Paste the relevant text or enter the fields manually.';}
   finally{btn.disabled=false;}
 });
@@ -1597,11 +1657,14 @@ function regularLoanEstimate(b){
   if(!base)return '<p>For a payment estimate, enter the current lender principal, fixed annual interest rate, payment frequency, and regular principal + interest payment. The payment must cover interest.</p>';
   const completed=Number.isFinite(l.baseline)&&b.loanGroup?Math.max(0,s.bills.filter(x=>x.loanGroup===b.loanGroup&&!x.removed&&x.amount>0&&paid(x)>=x.amount).length-l.baseline):0;
   const pending=base.slice(completed),next=pending[0];
+  const unpaidGroup=s.bills.filter(x=>!x.removed&&(b.loanGroup?x.loanGroup===b.loanGroup:x===b)&&paid(x)<x.amount).sort((a,z)=>a.date.localeCompare(z.date));
+  const first=unpaidGroup[0]?.date||nextDate(b);
+  const last=first&&first>=today()?estimatedLoanLastDate(first,b.repeat,pending.length,b.anchor):'';
   const estimated=completed?(base[Math.min(completed,base.length)-1]?.remaining??0)/100:l.principal;
   const row=r=>'<li><strong>Payment '+r.i+'</strong> · '+money(r.towardPrincipal/100)+' to principal · '+money(r.interest/100)+' interest · '+money(r.remaining/100)+' left</li>';
   const history=base.slice(0,Math.min(completed,base.length));
   return '<section class="item" aria-label="Loan payment estimate"><h4>Loan payment estimate</h4>'+
-    '<div class="grid">'+tile('Estimated principal left',money(estimated))+tile('Estimated payments left',pending.length)+'</div>'+
+    '<div class="grid">'+tile('Estimated principal left',money(estimated))+tile('Estimated payments left',pending.length)+(last?tile('Estimated payoff month',new Date(last+'T12:00:00').toLocaleDateString('en-US',{month:'short',year:'numeric'})):'')+'</div>'+
     (next?'<p>Next regular payment: <strong>'+money(next.towardPrincipal/100)+' lowers the balance</strong>, '+money(next.interest/100)+' goes to interest.</p>':'<p>The estimate reaches zero. Confirm payoff with your lender.</p>')+
     (next?extraLoanForm(estimated,l.apr,frequency,l.pi,l.extra):'')+
     (pending.length?'<details><summary>See all '+pending.length+' estimated remaining payments</summary><ol>'+pending.map(row).join('')+'</ol></details>':'')+
