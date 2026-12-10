@@ -154,8 +154,8 @@ document.addEventListener('click',event=>{
   render();
   window.scrollTo(0,0);
 });
-const peachImportTabs={bill:'bills',event:'events',reminder:'care'};
-const peachImportNames={bill:'Bill',event:'Calendar',reminder:'Care reminder'};
+const peachImportTabs={bill:'bills',event:'events',reminder:'care',planned_payment:'datedPaymentPlans'};
+const peachImportNames={bill:'Bill',event:'Calendar',reminder:'Care reminder',planned_payment:'Planned payment'};
 const peachFrequencies=['One-time','Weekly','Every two weeks','Monthly','Quarterly','Yearly'];
 let peachImportPreview=null;
 let peachImportNotice='';
@@ -173,7 +173,7 @@ function peachImportEntries(raw){
   return data.entries.map((entry,index)=>{
     const invalid=reason=>{throw new Error('Entry '+(index+1)+': '+reason);};
     const kind=entry?.kind;
-    if(!Object.hasOwn(peachImportTabs,kind))invalid('Use bill, event, or reminder.');
+    if(!Object.hasOwn(peachImportTabs,kind))invalid('Use bill, event, reminder, or planned payment.');
     const name=typeof entry.name==='string'?entry.name.trim():'';
     if(!name||name.length>160)invalid('Enter a name of 1 to 160 characters.');
     const date=entry.date;
@@ -188,6 +188,12 @@ function peachImportEntries(raw){
         invalid('Enter a positive bill amount with up to two decimal places.');
       if(!peachFrequencies.includes(repeat))invalid('Use a supported bill frequency.');
       return {kind,value:{...value,amount,repeat,plan:0,payments:[],remind:7,anchor:Number(date.slice(-2))}};
+    }
+    if(kind==='planned_payment'){
+      const amount=entry.amount;
+      if(typeof amount!=='number'||!Number.isFinite(amount)||amount<=0||amount>999999999||Math.abs(amount*100-Math.round(amount*100))>.0001)
+        invalid('Enter a positive planned payment with up to two decimal places.');
+      return {kind,value:{...value,amount}};
     }
     if(kind==='event'){
       const time=entry.time??'';
@@ -209,13 +215,27 @@ function peachImportKey(kind,value){
   return JSON.stringify([kind,value.name.trim().toLowerCase(),value.date,
     kind==='event'?[(value.time||''),(value.person||'').trim().toLowerCase()]:kind==='reminder'?(value.person||'').trim().toLowerCase():null]);
 }
+function timedCalendarOverlap(candidate,existing){
+  if(!candidate.date||candidate.date!==existing.date||!candidate.time||!existing.time)return false;
+  const a=householdNameKey(candidate.person||''),b=householdNameKey(existing.person||'');
+  if(a&&b&&a!==b)return false;
+  if(candidate.time===existing.time)return true;
+  const ea=candidate.endTime>candidate.time?candidate.endTime:'',eb=existing.endTime>existing.time?existing.endTime:'';
+  return !!(candidate.time<existing.time?ea&&existing.time<ea:eb&&candidate.time<eb);
+}
+function overlapsPeachCalendar(entry){
+  return !!entry.time&&calendarEventEntries(entry.date.slice(0,7)).some(item=>timedCalendarOverlap(entry,item));
+}
 function peachImportPreviewRows(entries){
-  const seen=new Set(Object.entries(peachImportTabs).flatMap(([kind,tab])=>activePlannerItems(s[tab]).map(value=>peachImportKey(kind,value))));
+  const seen=new Set(Object.entries(peachImportTabs).flatMap(([kind,tab])=>activePlannerItems(s[tab]||[]).map(value=>peachImportKey(kind,value))));
+  const batch=[];
   return entries.map(row=>{
     const key=peachImportKey(row.kind,row.value);
     const duplicate=seen.has(key);
     seen.add(key);
-    return {...row,duplicate};
+    const overlap=!duplicate&&row.kind==='event'&&(overlapsPeachCalendar(row.value)||batch.some(value=>timedCalendarOverlap(row.value,value)));
+    if(!duplicate&&row.kind==='event')batch.push(row.value);
+    return {...row,duplicate,overlap};
   });
 }
 document.addEventListener('change',async event=>{
@@ -232,11 +252,11 @@ document.addEventListener('change',async event=>{
     if(!input.isConnected||input.files[0]!==file)return;
     const rows=peachImportPreviewRows(peachImportEntries(raw));
     peachImportPreview={input,rows};
-    target.innerHTML='<fieldset><legend>Review entries</legend>'+rows.map(({kind,value,duplicate},index)=>{
-      const detail=kind==='bill'?[money(value.amount),value.repeat]:kind==='event'?[value.category,value.time,value.location]:[value.person];
+    target.innerHTML='<fieldset><legend>Review entries</legend>'+rows.map(({kind,value,duplicate,overlap},index)=>{
+      const detail=kind==='bill'?[money(value.amount),value.repeat]:kind==='event'?[value.category,value.time,value.person,value.location]:kind==='planned_payment'?[money(value.amount),'Not paid']:[value.person];
       return '<div><label><input type="checkbox" data-peach-import-row="'+index+'" '+(duplicate?'disabled':'checked')+
         '> <strong>'+esc(value.name)+'</strong> · '+esc([peachImportNames[kind],pretty(value.date),...detail].filter(Boolean).join(' · '))+
-        (duplicate?' · Duplicate skipped':'')+'</label></div>';
+        (duplicate?' · Duplicate skipped':overlap?' · ⚠ Time overlaps another calendar event':'')+'</label></div>';
     }).join('')+'</fieldset><button type="button" id="peach-import-save">Import selected entries</button><p role="status" id="peach-import-status"></p>';
   }catch(error){
     if(input.isConnected&&input.files[0]===file)target.textContent=error instanceof SyntaxError?'This file is not valid JSON.':error.message;
@@ -249,15 +269,16 @@ document.addEventListener('click',event=>{
   const selected=[...panel.querySelectorAll('[data-peach-import-row]:checked:not(:disabled)')]
     .map(box=>peachImportPreview.rows[Number(box.dataset.peachImportRow)]);
   if(!selected.length){status.textContent='Select at least one new entry.';return;}
-  const pending={...s,bills:[...s.bills],events:[...s.events],care:[...s.care]};
+  const pending={...s,bills:[...s.bills],events:[...s.events],care:[...s.care],datedPaymentPlans:[...(s.datedPaymentPlans||[])]};
   const rows=peachImportPreviewRows(selected).filter(row=>!row.duplicate);
   if(!rows.length){status.textContent='Those entries are already in Peach.';return;}
+  if(rows.some(row=>row.overlap)&&!confirm('A selected appointment or event overlaps another calendar entry. Add it anyway?'))return;
   for(const {kind,value} of rows)pending[peachImportTabs[kind]].push(kind==='bill'?{...value,uid:crypto.randomUUID()}:value);
   try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}
   catch{status.textContent='Peach could not save your entries. Free up device storage and try again.';return;}
   s=pending;
   peachImportPreview=null;
-  peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.');
+  peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.')+(rows.some(row=>row.kind==='planned_payment')?' Planned payments are in Calendar and Money → Bills. No payments were recorded.':'');
   render();
 });
 function home(){return todayAtAGlance()+familyDayView()+calendarCountdowns()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
@@ -599,6 +620,7 @@ function projectedQuarterlyBills(month){
   });
 }
 function calendarEntryTools(entry){
+  if(entry.kind==='Planned payment')return '<button type="button" data-moneysection="Bills">See planned payments in Bills</button>';
   if(entry.billProjection)return s.bills[entry.bill]?.removed?'':'<button type="button" data-calbill="'+entry.bill+'">View recurring bill</button>';
   if(entry.seriesOriginalDate)return '<button type="button" data-calseries="'+esc(entry.seriesOriginalDate)+'">Go to original event to edit</button>';
   const source=entry.bill!==undefined?'bills':entry.source;
@@ -784,7 +806,7 @@ document.addEventListener('click',async event=>{
   }catch{if(!button.isConnected)return;button.disabled=false;button.textContent='Try opening the insurance card again';}
 });
 const calendarFilterLabels={availability:'Work & time away',vehicle:'Vehicle maintenance',events:'Events & appointments',bills:'Bills',care:'Care & refills',meals:'Meals',chores:'Chores'};
-const calendarCategory=entry=>entry.bill!==undefined?'bills':isCalendarAvailability(entry.kind)?'availability':entry.source||
+const calendarCategory=entry=>entry.bill!==undefined||entry.kind==='Planned payment'?'bills':isCalendarAvailability(entry.kind)?'availability':entry.source||
   ({Meal:'meals',Chore:'chores','Vehicle service':'vehicle'})[entry.kind];
 const isCalendarAvailability=kind=>kind==='Work shift'||kind==='Unavailable'||kind==='Family vacation';
 const isCalendarAway=kind=>kind==='Unavailable'||kind==='Family vacation';
@@ -930,7 +952,7 @@ function schedulePhotoView(date){
   return '<details class="item" id="calendar-photo-import" '+(schedulePhotoNotice?'open':'')+'>'+
     '<summary>Import schedule from a photo or screenshot</summary>'+
     '<p>Choose whose schedule it is and a date in the week shown. Peach reads the photo as soon as you choose it. Clear printed lists work best; handwriting and calendar grids may need review.</p>'+
-    taskAssigneeFields()+'<label>Add these as<select id="photo-schedule-kind"><option value="Event">Calendar events</option><option value="Work shift">Work shifts</option><option value="Unavailable">Unavailable / time away</option></select></label><label>Any date in that week<input type="date" id="photo-week-date" value="'+esc(date||today())+'"></label>'+
+    taskAssigneeFields()+'<label>Add these as<select id="photo-schedule-kind"><option value="Event">Calendar events</option><option value="Appointment">Doctor appointment / appointment card</option><option value="Work shift">Work shifts</option><option value="Unavailable">Unavailable / time away</option></select></label><label>Any date in that week<input type="date" id="photo-week-date" value="'+esc(date||today())+'"></label>'+
     '<label><input type="checkbox" id="photo-schedule-auto"> Automatically add clear entries (one dated event per line)</label>'+
     '<label>Take or choose a photo<input id="photo-schedule-input" type="file" accept="image/*"></label>'+
     '<button type="button" id="photo-schedule-read">Read photo again</button>'+
@@ -984,6 +1006,16 @@ function saveReviewedPhotoSchedule(panel,host,status){
     time:row.querySelector('[data-photo-time]').value,endTime:row.querySelector('[data-photo-end]').value}));
   return commitPhotoSchedule(panel,status,values,false);
 }
+function photoAppointmentRows(raw,weekDate){
+  const dateLine=raw.match(/^\s*(?:appointment\s+)?date\s*[:\-]\s*([^\r\n]+)/im);
+  const timeLine=raw.match(/^\s*(?:appointment\s+)?time\s*[:\-]\s*([^\r\n]+)/im);
+  if(!dateLine||!timeLine)return [];
+  const dateText=dateLine[1].trim().replace(/^(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+/i,'');
+  const simple=dateText.match(/^(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/(?:\d{4}|\d{2}))?)(?:\s|$)/);
+  const dated=simple?photoExplicitDate(simple[1],weekDate):schedulePhotoRows(dateText+' | Appointment',weekDate)[0]?.date||'';
+  const clock=photoClock(timeLine[1].trim());
+  return [{date:dated,name:'Doctor appointment',time:clock,endTime:'',ready:!!dated&&!!clock}];
+}
 function autoPhotoRows(raw,rows){
   if(!rows.length||raw.length>=14000)return false;
   const lines=raw.split(/\r?\n/).map(line=>line.trim().replace(/^[•*]\s*/, '')).filter(line=>line&&!/^(?:weekly\s+)?(?:schedule|shift schedule|work schedule)\s*$/i.test(line));
@@ -1003,7 +1035,7 @@ function commitPhotoSchedule(panel,status,values,automatic){
   const seen=new Set(activePlannerItems(s.events).map(item=>peachImportKey('event',item)));
   const category=panel.querySelector('#photo-schedule-kind').value;
   const additions=values.flatMap(item=>{
-    const entry={...item,person:canonical,category:isCalendarAvailability(category)?category:'Event',repeat:'One-time',done:false};
+    const entry={...item,person:canonical,category:category==='Appointment'||isCalendarAvailability(category)?category:'Event',repeat:'One-time',done:false};
     const key=peachImportKey('event',entry);
     if(seen.has(key))return [];
     seen.add(key);return [entry];
@@ -1011,6 +1043,10 @@ function commitPhotoSchedule(panel,status,values,automatic){
   if(!additions.length){status.textContent='Those entries are already on the calendar.';return true;}
   if(!isCalendarAway(category)&&additions.some(entry=>calendarFamilyAway(entry.date))&&
     (automatic||!confirm('Some selected dates are marked as family vacation. Add the events anyway?')))return;
+  if(additions.some((entry,index)=>overlapsPeachCalendar(entry)||additions.slice(0,index).some(prior=>timedCalendarOverlap(entry,prior)))&&(automatic||!confirm('A selected time overlaps another calendar entry. Add it anyway?'))){
+    status.textContent='A selected time overlaps another calendar entry. Review it before adding.';
+    return;
+  }
   saveTaskAssignee({newPerson:canonical});
   s.events.push(...additions);
   const first=[...additions].sort((a,b)=>a.date.localeCompare(b.date))[0];
@@ -1035,17 +1071,23 @@ document.addEventListener('click',async event=>{
   if(btn.id==='photo-schedule-save'){saveReviewedPhotoSchedule(panel,host,status);return;}
   const preview=(allowAuto)=>{
     const raw=$('photo-schedule-text').value;
-    const rows=schedulePhotoRows(raw,$('photo-week-date').value);
+    const week=$('photo-week-date').value;
+    const appointment=panel.querySelector('#photo-schedule-kind').value==='Appointment';
+    const card=appointment?photoAppointmentRows(raw,week):[];
+    const rows=card.length?card:schedulePhotoRows(raw,week);
     if(!rows.length){host.replaceChildren();status.textContent='No entries found. Try a clearer photo, or paste one date and event per line.';return;}
-    if(allowAuto&&panel.querySelector('#photo-schedule-auto').checked&&autoPhotoRows(raw,rows)){
+    if(allowAuto&&!appointment&&panel.querySelector('#photo-schedule-auto').checked&&autoPhotoRows(raw,rows)){
       const entries=rows.map(({date,name,time,endTime})=>({date,name:name.replace(/\s*\(?\ball[- ]day\b\)?\s*/i,' ').trim(),time,endTime}));
       if(commitPhotoSchedule(panel,status,entries,true))return;
       const reason=status.textContent;
       paintSchedulePhotoRows(rows,host);
-      status.textContent=/Choose whose|Check the/.test(reason)?reason:'Review dates that overlap a family vacation before adding.';
+      status.textContent=/Choose whose|Check the|overlaps/.test(reason)?reason:'Review dates that overlap a family vacation before adding.';
       return;
     }
-    paintSchedulePhotoRows(rows,host);status.textContent=rows.length+' possible '+(rows.length===1?'event':'events')+' found. Please review them.';
+    paintSchedulePhotoRows(rows,host);
+    const person=panel.querySelector('[name=newPerson]').value.trim()||panel.querySelector('[name=person]').value.trim();
+    const overlap=rows.some(row=>row.date&&overlapsPeachCalendar({...row,person}));
+    status.textContent=rows.length+' possible '+(rows.length===1?'event':'events')+' found. Please review them.'+(overlap?' ⚠ A time overlaps another calendar entry.':'');
   };
   if(!schedulePhotoValidDate($('photo-week-date').value)){status.textContent='Choose a date in the week shown in the photo.';return;}
   if(btn.id==='photo-schedule-preview'){preview(true);return;}
@@ -1075,7 +1117,7 @@ document.addEventListener('click',async event=>{
   }
 });
 
-function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=[...calendarEventEntries(calMonth),...vehicleCalendarEntries(calMonth),...projectedQuarterlyBills(calMonth),...s.bills.flatMap((b,i)=>{if(b.removed)return [];let a=[{name:b.name+' · '+money(paid(b)>=b.amount?b.amount:b.amount-paid(b)),date:b.date,kind:'Bill',bill:i,accent:b.accent,emoji:b.emoji,done:paid(b)>=b.amount,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&paid(b)<b.amount){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).map(({item,index})=>({...item,kind:'Care',source:'care',index})),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])].filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false&&(!s.calendarPerson||entry.kind==='Family vacation'||householdNameKey(entry.person||'')===householdNameKey(s.calendarPerson)));let colors={Bill:'#f6b3a0',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarCountdowns()+calendarPersonFilter()+calendarFilters()+calendarAvailabilityLegend(entries.filter(x=>x.date?.startsWith(calMonth)))+schedulePhotoView(calDay)+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key),available=calendarAvailabilityForDay(items),chips=items.filter(x=>!isCalendarAvailability(x.kind));h+='<button class="calcell '+(key===calDay?'chosen':'')+(available.length?' has-availability':'')+'" data-calday="'+key+'" '+(available.length?'aria-label="'+esc(pretty(key)+' · '+available.map(p=>p.name+(p.family?'':(p.work?' works':'')+(p.away?' away':''))).join(', ')+' · '+chips.length+' other entries')+'" ':'')+'>'+calendarAvailabilityBands(available)+'<strong>'+n+'</strong><span>'+chips.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+(styleColor(x.accent)?';box-shadow:inset 0 -3px '+styleColor(x.accent):'')+'">'+plannerItemLabel(x,x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(chips.length>3?'<small>+'+(chips.length-3)+'</small>':'')+'</span></button>'}h+='</div><h3>'+pretty(calDay)+'</h3>'+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry'+(isCalendarAvailability(x.kind)?' calendar-availability-entry':'')+'" style="background:'+(isCalendarAvailability(x.kind)?'#fffafc':x.color||colors[x.kind]||colors.Event)+(isCalendarAvailability(x.kind)?';--availability-color:'+(x.kind==='Family vacation'?'#745594':familyProfile(x.person||'').color):styleColor(x.accent)?';border-left:5px solid '+styleColor(x.accent):'')+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time+(x.endTime?'–'+x.endTime:'')):'')+'</small><strong>'+plannerItemLabel(x)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+'<button data-page="Care">Open medication schedules</button>':'')+(x.vehicleId?'<button type="button" data-open-vehicle="'+esc(x.vehicleId)+'">Open vehicle history</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option><option>Work shift</option><option>Unavailable</option><option>Family vacation</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Start time (optional)<input type="time" name="time"></label><label>End time (optional)<input type="time" name="endTime"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+calendarRepeatFields()+availabilityThroughField()+countdownField()+householdPersonField(),'Add to calendar')+'</details>'+vehicleMaintenanceView();return h}
+function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=[...calendarEventEntries(calMonth),...vehicleCalendarEntries(calMonth),...projectedQuarterlyBills(calMonth),...datedPaymentsOnCalendar(),...s.bills.flatMap((b,i)=>{if(b.removed)return [];let a=[{name:b.name+' · '+money(paid(b)>=b.amount?b.amount:b.amount-paid(b)),date:b.date,kind:'Bill',bill:i,accent:b.accent,emoji:b.emoji,done:paid(b)>=b.amount,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&paid(b)<b.amount){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).map(({item,index})=>({...item,kind:'Care',source:'care',index})),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])].filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false&&(!s.calendarPerson||entry.kind==='Family vacation'||householdNameKey(entry.person||'')===householdNameKey(s.calendarPerson)));let colors={Bill:'#f6b3a0','Planned payment':'#ffe7c6',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarCountdowns()+calendarPersonFilter()+calendarFilters()+calendarAvailabilityLegend(entries.filter(x=>x.date?.startsWith(calMonth)))+schedulePhotoView(calDay)+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key),available=calendarAvailabilityForDay(items),chips=items.filter(x=>!isCalendarAvailability(x.kind));h+='<button class="calcell '+(key===calDay?'chosen':'')+(available.length?' has-availability':'')+'" data-calday="'+key+'" '+(available.length?'aria-label="'+esc(pretty(key)+' · '+available.map(p=>p.name+(p.family?'':(p.work?' works':'')+(p.away?' away':''))).join(', ')+' · '+chips.length+' other entries')+'" ':'')+'>'+calendarAvailabilityBands(available)+'<strong>'+n+'</strong><span>'+chips.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+(styleColor(x.accent)?';box-shadow:inset 0 -3px '+styleColor(x.accent):'')+'">'+plannerItemLabel(x,x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(chips.length>3?'<small>+'+(chips.length-3)+'</small>':'')+'</span></button>'}h+='</div><h3>'+pretty(calDay)+'</h3>'+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry'+(isCalendarAvailability(x.kind)?' calendar-availability-entry':'')+'" style="background:'+(isCalendarAvailability(x.kind)?'#fffafc':x.color||colors[x.kind]||colors.Event)+(isCalendarAvailability(x.kind)?';--availability-color:'+(x.kind==='Family vacation'?'#745594':familyProfile(x.person||'').color):styleColor(x.accent)?';border-left:5px solid '+styleColor(x.accent):'')+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time+(x.endTime?'–'+x.endTime:'')):'')+'</small><strong>'+plannerItemLabel(x)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+'<button data-page="Care">Open medication schedules</button>':'')+(x.vehicleId?'<button type="button" data-open-vehicle="'+esc(x.vehicleId)+'">Open vehicle history</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option><option>Work shift</option><option>Unavailable</option><option>Family vacation</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Start time (optional)<input type="time" name="time"></label><label>End time (optional)<input type="time" name="endTime"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+calendarRepeatFields()+availabilityThroughField()+countdownField()+householdPersonField(),'Add to calendar')+'</details>'+vehicleMaintenanceView();return h}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-calday],[data-calstep],[data-calbill],[data-calseries],[data-calendar-colors]');if(!b)return;if(b.hasAttribute('data-calendar-colors')){page='Home';render();const settings=$('family-settings');if(settings){settings.open=true;settings.scrollIntoView({block:'start'});}}else if(b.dataset.calseries){calDay=b.dataset.calseries;calMonth=calDay.slice(0,7);render()}else if(b.dataset.calday){calDay=b.dataset.calday;render()}else if(b.dataset.calstep){let d=new Date(calMonth+'-01T12:00:00');d.setMonth(d.getMonth()+Number(b.dataset.calstep));calMonth=dateKey(d).slice(0,7);calDay=calMonth+'-01';render()}else{page='Money';moneySection='Bills';openBill=Number(b.dataset.calbill);render();document.getElementById('billpanel'+openBill)?.scrollIntoView({block:'center'})}});
 let selectedCheck=0;
 let weekOffset=0;
@@ -1150,7 +1192,24 @@ document.addEventListener('change',event=>{
   save();
   document.getElementById('bill-order')?.focus({preventScroll:true});
 });
-function moneyView(){let back='<button data-moneysection="Overview">‹ My Money</button>';if(moneySection==='Suggestions')return '<button data-moneysection="'+suggestionsFrom+'">'+(suggestionsFrom==='Bills'?'‹ Bills':'‹ My Money')+'</button>'+suggestionsView();if(moneySection==='Plan')return '<button data-moneysection="Income">‹ Income</button>'+planCheckView();if(moneySection==='Income')return back+paycheckView()+'<details><summary>Edit budget income</summary>'+form('income',field('amount','Budget income','number'),'Set income')+'</details>';if(moneySection==='Bills')return back+'<h2>Payday priorities</h2>'+billSummary()+'<button data-moneysection="Suggestions" data-suggestions-from="Bills">💡 Bill payment suggestions</button><button id="add-bill-button" type="button" aria-expanded="false" aria-controls="add-bill-form">＋ Add bill</button><div id="add-bill-form" hidden>'+form('bill',field('name','Bill name')+field('amount','Amount','number')+field('date','Due date','date')+recurrenceFields()+billPayFields()+plannerStyleFields(),'Save new bill')+'</div>'+unpaidBillsView()+paidBillsView();if(moneySection==='Savings')return back+savingsView()+familySavingsGoalsView();if(moneySection==='Achievements')return back+achievements();if(moneySection==='Debt')return back+debtView();if(moneySection==='Spending')return back+'<h2>'+moneySection+'</h2><p>This section is coming next.</p>';return '<h2>My Money</h2><div class="grid">'+[['Income','💵','Paychecks & weekly budget','#FAD4E4'],['Bills','🧾','Plan, prioritize & pay','#FCE0D0'],['Spending','🛒','Everyday expenses','#E9DEF5'],['Savings','🏦','Goals & progress','#D4EDDA'],['Debt','💳','Balances & payoff plans','#FAD4E4'],['Achievements','🏅','Celebrate your progress','#FFF0C9']].map(x=>'<button class="moneytile" style="background:'+x[3]+'" data-moneysection="'+x[0]+'"><span>'+x[1]+'</span><strong>'+x[0]+'</strong><small>'+x[2]+'</small></button>').join('')+'</div>'+weeklyBudget()}
+function datedPaymentsOnCalendar(){
+  return activePlannerItems(s.datedPaymentPlans||[]).map(item=>({...item,name:item.name+' · '+money(item.amount),kind:'Planned payment'}));
+}
+function datedPaymentPlansView(){
+  const rows=indexedPlannerItems(s.datedPaymentPlans||[]).sort((a,b)=>a.item.date.localeCompare(b.item.date)||a.item.name.localeCompare(b.item.name));
+  if(!rows.length)return '';
+  return '<details class="item" id="dated-payment-plans"><summary>Planned payments by date ('+rows.length+')</summary>'+
+    '<p>These are your intended payment dates and amounts. They don’t change any bill balance, due date, or payment history.</p>'+
+    rows.map(({item,index})=>'<p><strong>'+esc(pretty(item.date)+' · '+item.name+' · '+money(item.amount))+'</strong> <button type="button" data-remove-payment-plan="'+index+'">Remove plan</button></p>').join('')+'</details>';
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-remove-payment-plan]');
+  if(!button)return;
+  const plan=s.datedPaymentPlans?.[Number(button.dataset.removePaymentPlan)];
+  if(!plan||plan.removed||!confirm('Remove this planned payment? No bill or payment history will change.'))return;
+  plan.removed=true;save();if($('dated-payment-plans'))$('dated-payment-plans').open=true;
+});
+function moneyView(){let back='<button data-moneysection="Overview">‹ My Money</button>';if(moneySection==='Suggestions')return '<button data-moneysection="'+suggestionsFrom+'">'+(suggestionsFrom==='Bills'?'‹ Bills':'‹ My Money')+'</button>'+suggestionsView();if(moneySection==='Plan')return '<button data-moneysection="Income">‹ Income</button>'+planCheckView();if(moneySection==='Income')return back+paycheckView()+'<details><summary>Edit budget income</summary>'+form('income',field('amount','Budget income','number'),'Set income')+'</details>';if(moneySection==='Bills')return back+'<h2>Payday priorities</h2>'+billSummary()+datedPaymentPlansView()+'<button data-moneysection="Suggestions" data-suggestions-from="Bills">💡 Bill payment suggestions</button><button id="add-bill-button" type="button" aria-expanded="false" aria-controls="add-bill-form">＋ Add bill</button><div id="add-bill-form" hidden>'+form('bill',field('name','Bill name')+field('amount','Amount','number')+field('date','Due date','date')+recurrenceFields()+billPayFields()+plannerStyleFields(),'Save new bill')+'</div>'+unpaidBillsView()+paidBillsView();if(moneySection==='Savings')return back+savingsView()+familySavingsGoalsView();if(moneySection==='Achievements')return back+achievements();if(moneySection==='Debt')return back+debtView();if(moneySection==='Spending')return back+'<h2>'+moneySection+'</h2><p>This section is coming next.</p>';return '<h2>My Money</h2><div class="grid">'+[['Income','💵','Paychecks & weekly budget','#FAD4E4'],['Bills','🧾','Plan, prioritize & pay','#FCE0D0'],['Spending','🛒','Everyday expenses','#E9DEF5'],['Savings','🏦','Goals & progress','#D4EDDA'],['Debt','💳','Balances & payoff plans','#FAD4E4'],['Achievements','🏅','Celebrate your progress','#FFF0C9']].map(x=>'<button class="moneytile" style="background:'+x[3]+'" data-moneysection="'+x[0]+'"><span>'+x[1]+'</span><strong>'+x[0]+'</strong><small>'+x[2]+'</small></button>').join('')+'</div>'+weeklyBudget()}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-moneysection]');if(b){if(b.dataset.moneysection==='Suggestions'){suggestionsFrom=b.dataset.suggestionsFrom||'Overview';suggestionMode=suggestionsFrom==='Bills'?'priority':'split'}moneySection=b.dataset.moneysection;render();window.scrollTo(0,0)}if(e.target.closest('[data-page="Money"]')){moneySection='Overview';render()}if(e.target.closest('[data-pickcheck]')){selectedCheck=Number(e.target.closest('[data-pickcheck]').dataset.pickcheck);moneySection='Plan';render();window.scrollTo(0,0)}});
 function payoffRemaining(b){if(b.payoffAmount==null)return null;return Math.max(0,Number(b.payoffAmount)-s.bills.filter(x=>x.payoffGroup===b.payoffGroup).reduce((a,x)=>a+x.payments.filter(p=>p.date>=b.payoffSince).reduce((v,p)=>v+Number(p.amount),0),0)+Number(b.payoffBaseline||0))}
 function scheduleForm(kind,id,obj){let q=obj.schedule||{};return '<details><summary>Recurring '+(kind==='bill'?'payment':'savings')+' plan</summary>'+form('schedule:'+kind+':'+id,'<label>Frequency<select name="frequency">'+['Off','Weekly','Every two weeks','Twice monthly','Monthly','One-time'].map(x=>'<option '+(x===(q.frequency||'Off')?'selected':'')+'>'+x+'</option>').join('')+'</select></label><label>First planned date<input type="date" name="date" value="'+esc(q.date||today())+'" required></label><label>Amount per payment<input type="number" name="amount" min="0" step=".01" value="'+Number(q.amount||0)+'"></label><label>Income source<select name="source">'+(s.checks||[]).filter(p=>!p.generated).map(p=>'<option value="'+esc(p.series||'')+'" '+(q.source===p.series?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label><label>Last planned payment date (optional)<input type="date" name="endDate" value="'+esc(q.endDate||obj.endDate||'')+'"></label>'+(kind==='bill'?'<label>Current payoff balance (optional)<input type="number" min="0" step=".01" name="payoff" value="'+(payoffRemaining(obj)??'')+'"></label>':'') ,'Save recurring plan')+'</details>'}
@@ -3480,7 +3539,8 @@ function peachBackupCheckState(data){
   if(!data||typeof data!=='object'||Array.isArray(data)||fields.some(key=>!Array.isArray(data[key])||
     data[key].some(x=>!x||typeof x!=='object'||Array.isArray(x))))throw Error('This file does not contain a valid Peach planner.');
   if(data.bills.some(x=>!Number.isFinite(x.amount)||!Array.isArray(x.payments)||x.payments.some(p=>!p||!Number.isFinite(p.amount))))throw Error('One or more bill records are invalid.');
-  for(const key of ['medicationPlans','vehicles','vehicleServices'])if(data[key]!==undefined&&(!Array.isArray(data[key])||data[key].some(x=>!x||typeof x!=='object'||Array.isArray(x))))throw Error('A planner collection is invalid.');
+  for(const key of ['medicationPlans','vehicles','vehicleServices','datedPaymentPlans'])if(data[key]!==undefined&&(!Array.isArray(data[key])||data[key].some(x=>!x||typeof x!=='object'||Array.isArray(x))))throw Error('A planner collection is invalid.');
+  if(data.datedPaymentPlans?.some(x=>typeof x.name!=='string'||!x.name.trim()||x.name.length>160||!schedulePhotoValidDate(x.date)||!Number.isFinite(x.amount)||x.amount<=0))throw Error('One or more planned payments are invalid.');
   if(data.events.some(x=>x.memories!==undefined&&(!Array.isArray(x.memories)||x.memories.some(m=>!m||typeof m.mime!=='string'||!Object.values(eventMediaMime).includes(m.mime)||typeof m.name!=='string'))))throw Error('One or more event attachments are invalid.');
   let nodes=0;
   function inspect(value,key='',depth=0){
