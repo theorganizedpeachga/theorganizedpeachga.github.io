@@ -367,46 +367,73 @@ function isAgendaCall(entry){
 }
 function homeAgendaRows(day){
   const calendar=[...homeCalendarEvents(day),...vehicleCalendarEntries(day.slice(0,7)).filter(x=>x.date===day)]
-    .map(entry=>({...entry,agendaKind:isAgendaCall(entry)?'Call':entry.kind||'Calendar',target:'Calendar'}));
+    .map(entry=>({...entry,agendaKind:isAgendaCall(entry)?'Call':entry.dayPlanKind||entry.kind||'Calendar',target:'Calendar'}));
   const key=x=>[String(x.name||'').trim().toLowerCase(),String(x.person||'').trim().toLowerCase(),x.time||''].join('|');
   const existingCalls=new Set(calendar.filter(isAgendaCall).map(key));
-  const calls=activePlannerItems(s.lists).filter(x=>x.date===day&&!x.grocery&&isAgendaCall(x)&&!existingCalls.has(key(x)))
-    .map(x=>({...x,agendaKind:'Call',target:'Lists'}));
+  const tasks=activePlannerItems(s.lists).filter(x=>x.date===day&&!x.grocery&&(!isAgendaCall(x)||!existingCalls.has(key(x))))
+    .map(x=>({...x,agendaKind:isAgendaCall(x)?'Call':x.visit?'Route stop':'To-do',target:'Lists'}));
   const care=activePlannerItems(s.care).filter(x=>x.date===day&&!rxReminderPaused(x))
     .map(x=>({...x,agendaKind:isAgendaCall(x)?'Call':/refill/i.test(x.name||'')?'Refill':'Care reminder',target:'Care'}));
   const refills=medicationRefillsForDate(day).map(x=>({...x,agendaKind:isAgendaCall(x)?'Call':'Refill',target:'Care'}));
-  return [...calendar,...calls,...care,...refills].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||String(a.name).localeCompare(String(b.name)));
+  return [...calendar,...tasks,...care,...refills].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||String(a.name).localeCompare(String(b.name)));
 }
 function nextHomeAgendaRow(rows,now){
   return rows.find(x=>!x.done&&/^\d{2}:\d{2}$/.test(x.time||'')&&x.time>=now);
 }
+function homeAgendaHours(rows){
+  const buckets=new Map();
+  for(const row of rows){
+    const hour=/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.time||'')?row.time.slice(0,2):'';
+    if(!buckets.has(hour))buckets.set(hour,[]);
+    buckets.get(hour).push(row);
+  }
+  return [...buckets].sort(([a],[b])=>a===''?1:b===''?-1:a.localeCompare(b));
+}
 function homeAgendaView(day){
-  const rows=homeAgendaRows(day),now=new Date();
+  const rows=homeAgendaRows(day),now=new Date(),byHour=s.homeAgendaView==='hour';
   const next=nextHomeAgendaRow(rows,String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0'));
   const pending=rows.filter(x=>!x.done).length;
-  const lines=rows.map(x=>'<li style="margin:6px 0"><button type="button" class="billrow glance-row planner-tinted"'+plannerAccent(x)+' '+
+  const line=x=>'<li style="margin:6px 0"><button type="button" class="billrow glance-row planner-tinted"'+plannerAccent(x)+' '+
     (x.target==='Calendar'?'data-home-date="'+esc(day)+'"':'data-page="'+x.target+'"')+'><span><strong>'+plannerItemLabel(x)+'</strong><small>'+
-    esc([x.time?routeClock(routeClockMinutes(x.time)):'Anytime',x.agendaKind,x.location,x.person,x.done?'Done':''].filter(Boolean).join(' · '))+'</small></span></button></li>').join('');
+    esc([x.time?routeClock(routeClockMinutes(x.time)):'Anytime',x.agendaKind,x.location,x.person,x.done?'Done':''].filter(Boolean).join(' · '))+'</small></span></button></li>';
+  const list=group=>'<ol style="list-style:none;padding:0">'+group.map(line).join('')+'</ol>';
+  const stops=dayRouteStops(day);
   return '<details class="item" id="home-agenda" '+(homeAgendaOpen?'open':'')+'><summary><strong>Today’s calendar</strong><br><small>'+
     (next?'Next: '+esc(routeClock(routeClockMinutes(next.time)))+' · '+esc(next.name):pending?'Items still planned: '+pending:rows.length?'Everything on the list is checked off':'Nothing scheduled today')+'</small></summary>'+
-    (lines?'<ol style="list-style:none;padding:0">'+lines+'</ol>':'<p>No appointments, calls, or refills today.</p>')+
-    '<button type="button" data-home-date="'+esc(day)+'">Open today in Calendar</button>'+
-    '<details><summary>Add a call to today</summary>'+form('home-agenda-call','<label>Who or what to call about<input name="name" maxlength="140" required></label>'+
-    '<label>Time (optional)<input name="time" type="time"></label>'+householdPersonField('', 'For (optional)'),'Add to calendar')+'</details>'+
-    (dayRouteStops(day).length?dayRouteForm(day):'')+'</details>';
+    '<div class="chore-period-controls" role="group" aria-label="How to show today"><button type="button" data-home-agenda-view="list" aria-pressed="'+!byHour+'">List</button><button type="button" data-home-agenda-view="hour" aria-pressed="'+byHour+'">By hour</button></div>'+
+    (rows.length?(byHour?homeAgendaHours(rows).map(([hour,group])=>'<h4>'+(hour?routeClock(Number(hour)*60):'Anytime')+'</h4>'+list(group)).join(''):list(rows)):'<p>No appointments, calls, or to-dos today.</p>')+
+    '<details><summary>Add to today</summary>'+form('home-agenda-item','<label>Type<select name="kind"><option>To-do</option><option>Call</option><option>Appointment</option><option>Route stop</option></select></label>'+
+      '<label>What’s planned?<input name="name" maxlength="140" required></label><label>Time (optional)<input name="time" type="time"></label>'+
+      householdPersonField('', 'For (optional)')+'<label>Address (optional, or required for a route stop)<input name="location" maxlength="300"></label>','Save to today')+'</details>'+
+    (stops.length?'<details><summary>Today’s route stops ('+stops.length+')</summary><ol>'+
+      stops.map(x=>'<li><strong>'+esc(x.name)+'</strong> · '+esc([x.time?routeClock(routeClockMinutes(x.time)):'Anytime',x.location].filter(Boolean).join(' · '))+'</li>').join('')+
+      '</ol>'+dayRouteForm(day)+'</details>':'')+
+    '<button type="button" data-home-date="'+esc(day)+'">Open today in Calendar</button></details>';
 }
 document.addEventListener('toggle',event=>{
   if(event.target.id==='home-agenda'&&event.target.isConnected)homeAgendaOpen=event.target.open;
 },true);
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-home-agenda-view]');if(!button)return;
+  const view=button.dataset.homeAgendaView;
+  if(!['list','hour'].includes(view))return;
+  s.homeAgendaView=view;homeAgendaOpen=true;save();
+  document.querySelector('[data-home-agenda-view="'+view+'"]')?.focus({preventScroll:true});
+});
 document.addEventListener('submit',event=>{
-  const form=event.target;if(form.dataset?.action!=='home-agenda-call')return;
+  const form=event.target;if(form.dataset?.action!=='home-agenda-item')return;
   event.preventDefault();event.stopImmediatePropagation();
-  const raw=form.elements.name.value.trim();if(!raw)return;
-  const name=isAgendaCall({name:raw})?raw:'Call '+raw;
+  const raw=form.elements.name.value.trim(),kind=form.elements.kind.value,location=form.elements.location.value.trim();
+  if(!raw||!['To-do','Call','Appointment','Route stop'].includes(kind))return;
+  if(kind==='Route stop'&&!location)return alert('Add the stop address so it can be used in the route.');
+  const name=kind==='Call'&&!isAgendaCall({name:raw})?'Call '+raw:raw;
   const day=today(),time=form.elements.time.value,person=form.elements.person?.value.trim()||'';
-  if(activePlannerItems(s.events).some(x=>x.date===day&&x.name===name&&(x.person||'')===person&&(x.time||'')===time))return alert('That call is already on today’s calendar.');
-  const pending={...s,events:[...s.events,{name,date:day,time,person,category:'Appointment',dayPlanKind:'Call',done:false,repeat:'One-time'}]};
-  try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}catch{return alert('The call wasn’t saved. Try again.');}
+  const collection=kind==='To-do'?'lists':'events';
+  if(activePlannerItems(s[collection]).some(x=>x.date===day&&x.name===name&&(x.person||'')===person&&(x.time||'')===time&&(x.location||'')===location))return alert('That item is already on today’s plan.');
+  const item={name,date:day,time,person,location,dayPlanKind:kind,done:false};
+  if(collection==='events'){item.category='Appointment';item.repeat='One-time';}
+  const pending={...s,[collection]:[...s[collection],item]};
+  try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}catch{return alert('The item wasn’t saved. Try again.');}
   s=pending;homeAgendaOpen=true;render();
 },true);
 function todayAtAGlance(){
