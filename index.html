@@ -922,21 +922,22 @@ function schedulePhotoRows(raw,weekDate){
     if(time&&(start||end)){line=(line.slice(0,time.index)+' '+line.slice(time.index+time[0].length)).trim().replace(delimit,'').replace(/[\s:|,\-–—]+$/,'');}
     if(!line&&!(start||end))continue;
     const unresolved=(!current)||(!start&&(/\d.*[-–—].*\d/.test(line)||!!time));
-    rows.push({date:current,name:line.slice(0,160),time:start,endTime:start?end:'',ready:!!current&&!!line&&!unresolved});
+    rows.push({date:current,name:line.slice(0,160),time:start,endTime:start?end:'',ready:!!current&&!!line&&!unresolved,safeTime:!time||!!start&&(!time[2]||!!end)});
   }
   return rows;
 }
 function schedulePhotoView(date){
   return '<details class="item" id="calendar-photo-import" '+(schedulePhotoNotice?'open':'')+'>'+
-    '<summary>Import schedule from a photo</summary>'+
-    '<p>Choose whose schedule it is and the week it covers. A clear photo of a printed list works best. You’ll review the dates and times before adding them.</p>'+
+    '<summary>Import schedule from a photo or screenshot</summary>'+
+    '<p>Choose whose schedule it is and a date in the week shown. Peach reads the photo as soon as you choose it. Clear printed lists work best; handwriting and calendar grids may need review.</p>'+
     taskAssigneeFields()+'<label>Add these as<select id="photo-schedule-kind"><option value="Event">Calendar events</option><option value="Work shift">Work shifts</option><option value="Unavailable">Unavailable / time away</option></select></label><label>Any date in that week<input type="date" id="photo-week-date" value="'+esc(date||today())+'"></label>'+
+    '<label><input type="checkbox" id="photo-schedule-auto"> Automatically add clear entries (one dated event per line)</label>'+
     '<label>Take or choose a photo<input id="photo-schedule-input" type="file" accept="image/*"></label>'+
-    '<button type="button" id="photo-schedule-read">Read photo</button>'+
+    '<button type="button" id="photo-schedule-read">Read photo again</button>'+
     '<p class="muted">The photo is read in this browser, not uploaded. The first scan needs internet to load the reading tool.</p>'+
-    '<details id="photo-schedule-text-controls"><summary>Review or paste schedule text</summary>'+
+    '<details id="photo-schedule-text-controls"><summary>Paste an email or schedule text</summary>'+
     '<label>Schedule text<textarea id="photo-schedule-text" rows="5" maxlength="14000" placeholder="Monday 9:00 AM Dentist"></textarea></label>'+
-    '<button type="button" id="photo-schedule-preview">Make review list from text</button></details>'+
+    '<button type="button" id="photo-schedule-preview">Read pasted schedule</button></details>'+
     '<p role="status" id="photo-schedule-status">'+esc(schedulePhotoNotice)+'</p>'+
     '<section id="photo-schedule-rows" aria-label="Schedule entries to review"></section></details>';
 }
@@ -979,11 +980,22 @@ async function resizeSchedulePhoto(file){
 function saveReviewedPhotoSchedule(panel,host,status){
   const rows=[...host.querySelectorAll('[data-photo-review-row]')].filter(row=>row.querySelector('[data-photo-keep]').checked);
   if(!rows.length){status.textContent='Select at least one event to add.';return;}
+  const values=rows.map(row=>({name:row.querySelector('[data-photo-name]').value.trim(),date:row.querySelector('[data-photo-date]').value,
+    time:row.querySelector('[data-photo-time]').value,endTime:row.querySelector('[data-photo-end]').value}));
+  return commitPhotoSchedule(panel,status,values,false);
+}
+function autoPhotoRows(raw,rows){
+  if(!rows.length||raw.length>=14000)return false;
+  const lines=raw.split(/\r?\n/).map(line=>line.trim().replace(/^[•*]\s*/, '')).filter(line=>line&&!/^(?:weekly\s+)?(?:schedule|shift schedule|work schedule)\s*$/i.test(line));
+  if(lines.length!==rows.length)return false;
+  const starts=/^(?:(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?)\b|\d{4}-\d{2}-\d{2}\b|\d{1,2}\/\d{1,2}(?=[ ,:|–—-]|$|\/\d)|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}\b)/i;
+  return rows.every((row,i)=>row.ready&&row.safeTime&&/\p{L}/u.test(row.name)&&starts.test(lines[i])&&
+    (row.time?(!/\d\s*[:–—]|\d\s*(?:a\.?m\.?|p\.?m\.?)\b/i.test(row.name)):/\ball[- ]day\b/i.test(row.name)));
+}
+function commitPhotoSchedule(panel,status,values,automatic){
   const personField=panel.querySelector('[name=person]'),newName=panel.querySelector('[name=newPerson]');
   const entered=newName.value.trim()||personField.value.trim();
   if(!entered){status.textContent='Choose whose schedule this is, or type their name first.';return;}
-  const values=rows.map(row=>({name:row.querySelector('[data-photo-name]').value.trim(),date:row.querySelector('[data-photo-date]').value,
-    time:row.querySelector('[data-photo-time]').value,endTime:row.querySelector('[data-photo-end]').value}));
   if(values.some(item=>!item.name||!schedulePhotoValidDate(item.date)||(item.endTime&&!item.time))){
     status.textContent='Check the title and date on every selected row. An end time also needs a start time.';return;
   }
@@ -996,32 +1008,54 @@ function saveReviewedPhotoSchedule(panel,host,status){
     if(seen.has(key))return [];
     seen.add(key);return [entry];
   });
-  if(!additions.length){status.textContent='Those entries are already on the calendar.';return;}
+  if(!additions.length){status.textContent='Those entries are already on the calendar.';return true;}
   if(!isCalendarAway(category)&&additions.some(entry=>calendarFamilyAway(entry.date))&&
-    !confirm('Some selected dates are marked as family vacation. Add the events anyway?'))return;
+    (automatic||!confirm('Some selected dates are marked as family vacation. Add the events anyway?')))return;
   saveTaskAssignee({newPerson:canonical});
   s.events.push(...additions);
   const first=[...additions].sort((a,b)=>a.date.localeCompare(b.date))[0];
   calDay=first.date;calMonth=calDay.slice(0,7);
   const skipped=values.length-additions.length;
   schedulePhotoNotice=additions.length+(additions.length===1?' event added':' events added')+' for '+canonical+(skipped?' · '+skipped+' duplicate'+(skipped===1?'':'s')+' skipped.':'.');
-  save();
+  save();return true;
 }
+document.addEventListener('change',event=>{
+  if(event.target.id==='photo-schedule-input'&&event.target.files?.length)$('photo-schedule-read')?.click();
+});
+document.addEventListener('paste',event=>{
+  if(event.target.id==='photo-schedule-text'){
+    const field=event.target;
+    setTimeout(()=>{if(field.isConnected)$('photo-schedule-preview')?.click();},0);
+  }
+});
 document.addEventListener('click',async event=>{
   const btn=event.target.closest('#photo-schedule-read,#photo-schedule-preview,#photo-schedule-save');
   if(!btn)return;
   const panel=$('calendar-photo-import'),host=$('photo-schedule-rows'),status=$('photo-schedule-status');
   if(btn.id==='photo-schedule-save'){saveReviewedPhotoSchedule(panel,host,status);return;}
-  const preview=()=>{
-    const rows=schedulePhotoRows($('photo-schedule-text').value,$('photo-week-date').value);
+  const preview=(allowAuto)=>{
+    const raw=$('photo-schedule-text').value;
+    const rows=schedulePhotoRows(raw,$('photo-week-date').value);
     if(!rows.length){host.replaceChildren();status.textContent='No entries found. Try a clearer photo, or paste one date and event per line.';return;}
+    if(allowAuto&&panel.querySelector('#photo-schedule-auto').checked&&autoPhotoRows(raw,rows)){
+      const entries=rows.map(({date,name,time,endTime})=>({date,name:name.replace(/\s*\(?\ball[- ]day\b\)?\s*/i,' ').trim(),time,endTime}));
+      if(commitPhotoSchedule(panel,status,entries,true))return;
+      const reason=status.textContent;
+      paintSchedulePhotoRows(rows,host);
+      status.textContent=/Choose whose|Check the/.test(reason)?reason:'Review dates that overlap a family vacation before adding.';
+      return;
+    }
     paintSchedulePhotoRows(rows,host);status.textContent=rows.length+' possible '+(rows.length===1?'event':'events')+' found. Please review them.';
   };
   if(!schedulePhotoValidDate($('photo-week-date').value)){status.textContent='Choose a date in the week shown in the photo.';return;}
-  if(btn.id==='photo-schedule-preview'){preview();return;}
+  if(btn.id==='photo-schedule-preview'){preview(true);return;}
   const file=$('photo-schedule-input').files[0];
   if(!file||!file.type.startsWith('image/')||file.size>25000000){status.textContent='Choose a photo under 25 MB, or paste the schedule text.';return;}
-  host.replaceChildren();btn.disabled=true;
+  const photoField=$('photo-schedule-input');
+  const importFields=['#photo-week-date','#photo-schedule-kind','[name=person]','[name=newPerson]','#photo-schedule-auto'];
+  const config=()=>JSON.stringify(importFields.map(sel=>{const field=panel.querySelector(sel);return field.type==='checkbox'?field.checked:field.value;}));
+  const initialConfig=config();
+  host.replaceChildren();btn.disabled=true;photoField.disabled=true;
   status.textContent='Loading the photo reader. The first scan may take a moment…';
   let worker;
   try{
@@ -1032,12 +1066,12 @@ document.addEventListener('click',async event=>{
     const result=await worker.recognize(image);
     if(!btn.isConnected)return;
     $('photo-schedule-text').value=String(result?.data?.text||'').slice(0,14000);
-    $('photo-schedule-text-controls').open=true;preview();
+    $('photo-schedule-text-controls').open=true;preview(config()===initialConfig&&Number(result?.data?.confidence)>=90);
   }catch{
     if(btn.isConnected){$('photo-schedule-text-controls').open=true;status.textContent='Could not read that photo. Try a clearer screenshot or paste the schedule text instead.';}
   }finally{
     if(worker)await worker.terminate().catch(()=>{});
-    if(btn.isConnected)btn.disabled=false;
+    if(btn.isConnected){btn.disabled=false;photoField.disabled=false;}
   }
 });
 
