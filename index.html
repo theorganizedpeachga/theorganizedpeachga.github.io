@@ -1646,11 +1646,62 @@ function suggestionsView(){let checks=s.checks||[],p=checks[selectedCheck];let h
 let windowSuggestionRows=[];
 document.addEventListener('change',e=>{if(e.target.id==='suggestcheck'){selectedCheck=Number(e.target.value);render()}});
 document.addEventListener('click',e=>{let m=e.target.closest('[data-suggestmode]');if(m){suggestionMode=m.dataset.suggestmode;render()}if(e.target.closest('[data-suggestapply]')){let p=s.checks[selectedCheck];if(!p||!confirm('Replace this paycheck’s bill and savings allocations with the suggested bill amounts? No actual payments are made.'))return;p.allocations=Object.fromEntries(s.bills.filter(b=>b.removed&&b.uid&&Object.hasOwn(p.allocations||{},b.uid)).map(b=>[b.uid,p.allocations[b.uid]]));p.savings={};for(let y of windowSuggestionRows)p.allocations[y.b.uid]=y.n;for(let b of s.bills)b.plan=s.checks.reduce((a,q)=>a+Number(q.allocations?.[b.uid]||0),0);save();moneySection='Plan';render()}});
+function debtRecordKey(b,index){
+  return b.loanGroup?('loan:'+b.loanGroup):b.payoffGroup?('payoff:'+b.payoffGroup):b.leaseSnapshot?('lease:'+b.name.trim().toLowerCase()):('bill:'+(b.uid||index));
+}
+function debtCatchUpData(b,index,day=today()){
+  const key=debtRecordKey(b,index);
+  const charges=s.debtCatchup&&Object.hasOwn(s.debtCatchup,key)?s.debtCatchup[key]:null;
+  const rows=s.bills.map((bill,i)=>({bill,i,left:Math.max(0,Math.round(bill.amount*100)-Math.round(paid(bill)*100))}))
+    .filter(x=>!x.bill.removed&&x.bill.date&&x.bill.date<day&&x.left>0&&debtRecordKey(x.bill,x.i)===key)
+    .sort((a,z)=>a.bill.date.localeCompare(z.bill.date)||a.i-z.i);
+  const unpaid=rows.reduce((sum,x)=>sum+x.left,0);
+  const fees=(Number.isSafeInteger(charges?.cents)&&charges.cents>=0)?charges.cents:null;
+  return {rows,unpaid,fees,feeDate:charges?.date||'',total:unpaid+(fees??0)};
+}
+let debtPayReturn=false,debtChargeNotice=null;
+function debtCatchUpView(b,index){
+  const x=debtCatchUpData(b,index);
+  return '<section class="item" aria-label="Catch up on this debt"><h4>Catch up</h4>'+
+    (x.rows.length||x.fees>0?'<div class="grid">'+tile('Past due in Peach',money(x.unpaid/100))+
+      tile('Catch-up estimate*',money(x.total/100))+'</div>':'<p>No past-due payments recorded in Peach.</p>')+
+    (x.rows.length?'<ul>'+x.rows.map(a=>'<li><strong>'+pretty(a.bill.date)+'</strong> · '+money(a.left/100)+' still due <button type="button" data-record-debt-payment="'+a.i+'">Record payment</button></li>').join('')+'</ul>':'')+
+    (x.fees===null?'':('<p>Lender charges not in these bills: <strong>'+money(x.fees/100)+'</strong>'+(x.feeDate?' · entered '+pretty(x.feeDate):'')+'</p>'))+
+    '<details><summary>Enter or update unpaid lender charges</summary><form data-action="debt-catchup-fee:'+index+'">'+
+    '<label>Late fees or other charges not already in your bills<input type="number" name="amount" min="0" max="9999999.99" step=".01" inputmode="decimal" value="'+(x.fees===null?'':(x.fees/100).toFixed(2))+'"></label>'+
+    '<small>Use your lender’s current unpaid charges. Don’t enter fees that are already part of a bill. Update this after paying fees, or leave blank to remove it.</small><button>Save lender charges</button></form></details>'+
+    (debtChargeNotice?.index===index?'<p role="status">'+esc(debtChargeNotice.text)+'</p>':'')+
+    '<small>*Estimate only. Includes tracked overdue bills plus any unpaid charges entered here, not unlisted payments, fees or extra interest. Confirm the total with your lender.</small></section>';
+}
+document.addEventListener('submit',event=>{
+  const form=event.target,action=form?.dataset?.action||'';
+  if(!action.startsWith('debt-catchup-fee:'))return;
+  event.preventDefault();event.stopImmediatePropagation();
+  const index=Number(action.split(':')[1]),b=s.bills[index];if(!b||b.removed)return;
+  const raw=form.elements.amount.value.trim(),cents=Math.round(Number(raw)*100);
+  if(raw&&(!Number.isSafeInteger(cents)||cents<0||cents>999999999))return;
+  const key=debtRecordKey(b,index),charges={...s.debtCatchup};
+  if(raw)charges[key]={cents,date:today()};else delete charges[key];
+  const next={...s,debtCatchup:charges};
+  try{localStorage.setItem('peach-web-test',JSON.stringify(next));}
+  catch{debtChargeNotice={index,text:'Charges weren’t saved. Try again.'};render();return;}
+  s=next;debtChargeNotice={index,text:'✓ Lender charges updated on this device.'};render();
+},true);
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-record-debt-payment]');if(!button)return;
+  const index=Number(button.dataset.recordDebtPayment),bill=s.bills[index];
+  if(!bill||bill.removed||paid(bill)>=bill.amount)return;
+  moneySection='Bills';debtPayReturn=true;openBill=null;render();
+  const panel=document.getElementById('billpanel'+index);
+  if(!panel)return;
+  panel.closest('article')?.querySelector('[data-panel="payment:'+index+'"]')?.click();
+  panel.scrollIntoView({block:'start'});panel.querySelector('[name="amount"]')?.focus({preventScroll:true});
+});
 function debtOverview(){
   const groups=new Map();
   for(const [index,b] of s.bills.entries()){
     if(b.removed||(!b.loan&&b.payoffAmount==null&&!b.leaseSnapshot))continue;
-    const key=b.loanGroup||b.payoffGroup||(b.leaseSnapshot?'lease:'+b.name.trim().toLowerCase():b.uid||'bill:'+index);
+    const key=debtRecordKey(b,index);
     const old=groups.get(key);
     if(!old||b.date>old.b.date)groups.set(key,{b,index});
   }
@@ -1755,7 +1806,7 @@ function regularLoanEstimate(b){
     (history.length?'<details><summary>See estimated breakdown for recorded payments</summary><ol>'+history.map(row).join('')+'</ol></details>':'')+
     '<small>*Estimate only; not a lender payoff quote. Starts from the lender principal you entered. A fully recorded bill cycle advances one estimated regular payment. Partial, late, or extra payments can differ. Excludes escrow and fees; doesn’t change your lender balance.</small></section>';
 }
-function debtView(){const {rows,total,monthly,unknown,known}=debtOverview();return '<h2>💳 My Debt</h2><div class="grid">'+tile('Known remaining balances',known?money(total):'Not entered')+tile('Estimated monthly payments*',money(monthly))+'</div><p>Totals include balances you’ve entered for loans and lease-to-own bills. A regular bill amount isn’t your payoff balance.</p>'+(unknown?'<p>'+unknown+(unknown===1?' debt is':' debts are')+' missing a balance and not included in the total.</p>':'')+'<button data-moneysection="Bills">＋ Add or edit a financed bill</button>'+rows.map(x=>{let b=x.b,icon=typeof defaultIcon==='function'?defaultIcon(b):'💳';let date='Not available';if(Number.isFinite(x.extra)&&x.freq){let d=new Date(b.date+'T12:00:00');d.setDate(d.getDate()+Math.round(Math.max(0,x.extra-1)*365.25/x.freq));if(Number.isFinite(+d))date=d.toLocaleDateString('en-US',{month:'short',year:'numeric'})}return '<div class="item"><h3>'+esc(icon)+' '+esc(b.name)+'</h3><div class="grid">'+tile('Remaining balance',Number.isFinite(x.bal)?money(x.bal):'Not entered')+tile('Monthly equivalent*',x.monthly==null?'Not available':money(x.monthly))+tile('Estimated payoff*',date)+tile('Monthly money freed at payoff*',x.monthly==null?'Not available':money(x.monthly))+'</div>'+(Number.isFinite(x.base)&&Number.isFinite(x.extra)?'<p>Extra principal scenario: '+x.extra+' payment periods vs '+x.base+' without extra.</p>':'')+(x.l?loanContactsSummary(b)+loanCard(b)+regularLoanEstimate(b):'')+(b.leaseSnapshot?billLeaseSnapshotView(b):'')+'<button type="button" data-open-debt-bill="'+x.index+'">Edit this debt’s bill</button></div>'}).join('')+(rows.length?'':'<p>No financed bills yet. Add a bill and enter its payoff balance or loan details.</p>')+'<p>*Estimate only. Actual payoff depends on lender terms, fees, payment timing and interest method.</p>'}
+function debtView(){const {rows,total,monthly,unknown,known}=debtOverview();return '<h2>💳 My Debt</h2><div class="grid">'+tile('Known remaining balances',known?money(total):'Not entered')+tile('Estimated monthly payments*',money(monthly))+'</div><p>Totals include balances you’ve entered for loans and lease-to-own bills. A regular bill amount isn’t your payoff balance.</p>'+(unknown?'<p>'+unknown+(unknown===1?' debt is':' debts are')+' missing a balance and not included in the total.</p>':'')+'<button data-moneysection="Bills">＋ Add or edit a financed bill</button>'+rows.map(x=>{let b=x.b,icon=typeof defaultIcon==='function'?defaultIcon(b):'💳';let date='Not available';if(Number.isFinite(x.extra)&&x.freq){let d=new Date(b.date+'T12:00:00');d.setDate(d.getDate()+Math.round(Math.max(0,x.extra-1)*365.25/x.freq));if(Number.isFinite(+d))date=d.toLocaleDateString('en-US',{month:'short',year:'numeric'})}return '<div class="item"><h3>'+esc(icon)+' '+esc(b.name)+'</h3><div class="grid">'+tile('Remaining balance',Number.isFinite(x.bal)?money(x.bal):'Not entered')+tile('Monthly equivalent*',x.monthly==null?'Not available':money(x.monthly))+tile('Estimated payoff*',date)+tile('Monthly money freed at payoff*',x.monthly==null?'Not available':money(x.monthly))+'</div>'+(Number.isFinite(x.base)&&Number.isFinite(x.extra)?'<p>Extra principal scenario: '+x.extra+' payment periods vs '+x.base+' without extra.</p>':'')+debtCatchUpView(b,x.index)+(x.l?loanContactsSummary(b)+loanCard(b)+regularLoanEstimate(b):'')+(b.leaseSnapshot?billLeaseSnapshotView(b):'')+'<button type="button" data-open-debt-bill="'+x.index+'">Edit this debt’s bill</button></div>'}).join('')+(rows.length?'':'<p>No financed bills yet. Add a bill and enter its payoff balance or loan details.</p>')+'<p>*Estimate only. Actual payoff depends on lender terms, fees, payment timing and interest method.</p>'}
 function billSummary(){
   let due=0, planned=0, recorded=0, remaining=0;
   for(const bill of activePlannerItems(s.bills)){
@@ -2204,8 +2255,8 @@ function moneyOverview(){
     moneyOverviewTile('Debt','💳',caption,'#FAD4E4',debt.known?money(debt.total):'')+
     moneyOverviewTile('Achievements','🏅','Celebrate your progress','#FFF0C9')+'</div>';
 }
-function moneyView(){let back='<button data-moneysection="Overview">‹ My Money</button>';if(moneySection==='Suggestions')return '<button data-moneysection="'+suggestionsFrom+'">'+(suggestionsFrom==='Bills'?'‹ Bills':'‹ My Money')+'</button>'+suggestionsView();if(moneySection==='Plan')return '<button data-moneysection="Income">‹ Income</button>'+planCheckView();if(moneySection==='Income')return back+paycheckView()+'<details><summary>Edit budget income</summary>'+form('income',field('amount','Budget income','number'),'Set income')+'</details>';if(moneySection==='Bills')return back+'<h2>Payday priorities</h2>'+billSummary()+selectedBillRemovalView()+datedPaymentPlansView()+'<button data-moneysection="Suggestions" data-suggestions-from="Bills">💡 Bill payment suggestions</button><button id="add-bill-button" type="button" aria-expanded="false" aria-controls="add-bill-form">＋ Add bill</button><div id="add-bill-form" hidden>'+form('bill',field('name','Bill name')+field('amount','Amount','number')+field('date','Due date','date')+recurrenceFields()+billAccountFundingFields()+billPayFields()+plannerStyleFields(),'Save new bill')+'</div>'+unpaidBillsView()+paidBillsView();if(moneySection==='Savings')return back+savingsView()+familySavingsGoalsView();if(moneySection==='Achievements')return back+achievements();if(moneySection==='Debt')return back+debtView();if(moneySection==='Spending')return back+'<h2>Spending</h2>'+manualAccountsView();return moneyOverview()}
-document.addEventListener('click',e=>{let b=e.target.closest('[data-moneysection]');if(b){if(b.dataset.moneysection==='Suggestions'){suggestionsFrom=b.dataset.suggestionsFrom||'Overview';suggestionMode=suggestionsFrom==='Bills'?'priority':'split'}moneySection=b.dataset.moneysection;render();window.scrollTo(0,0)}if(e.target.closest('[data-page="Money"]')){moneySection='Overview';render()}if(e.target.closest('[data-pickcheck]')){selectedCheck=Number(e.target.closest('[data-pickcheck]').dataset.pickcheck);moneySection='Plan';render();window.scrollTo(0,0)}});
+function moneyView(){let back='<button data-moneysection="Overview">‹ My Money</button>';if(moneySection==='Suggestions')return '<button data-moneysection="'+suggestionsFrom+'">'+(suggestionsFrom==='Bills'?'‹ Bills':'‹ My Money')+'</button>'+suggestionsView();if(moneySection==='Plan')return '<button data-moneysection="Income">‹ Income</button>'+planCheckView();if(moneySection==='Income')return back+paycheckView()+'<details><summary>Edit budget income</summary>'+form('income',field('amount','Budget income','number'),'Set income')+'</details>';if(moneySection==='Bills')return (debtPayReturn?'<button data-moneysection="Debt">‹ Back to Debt</button>':back)+'<h2>Payday priorities</h2>'+billSummary()+selectedBillRemovalView()+datedPaymentPlansView()+'<button data-moneysection="Suggestions" data-suggestions-from="Bills">💡 Bill payment suggestions</button><button id="add-bill-button" type="button" aria-expanded="false" aria-controls="add-bill-form">＋ Add bill</button><div id="add-bill-form" hidden>'+form('bill',field('name','Bill name')+field('amount','Amount','number')+field('date','Due date','date')+recurrenceFields()+billAccountFundingFields()+billPayFields()+plannerStyleFields(),'Save new bill')+'</div>'+unpaidBillsView()+paidBillsView();if(moneySection==='Savings')return back+savingsView()+familySavingsGoalsView();if(moneySection==='Achievements')return back+achievements();if(moneySection==='Debt')return back+debtView();if(moneySection==='Spending')return back+'<h2>Spending</h2>'+manualAccountsView();return moneyOverview()}
+document.addEventListener('click',e=>{let b=e.target.closest('[data-moneysection]');if(b){debtPayReturn=false;if(b.dataset.moneysection==='Suggestions'){suggestionsFrom=b.dataset.suggestionsFrom||'Overview';suggestionMode=suggestionsFrom==='Bills'?'priority':'split'}moneySection=b.dataset.moneysection;render();window.scrollTo(0,0)}if(e.target.closest('[data-page="Money"]')){moneySection='Overview';render()}if(e.target.closest('[data-pickcheck]')){selectedCheck=Number(e.target.closest('[data-pickcheck]').dataset.pickcheck);moneySection='Plan';render();window.scrollTo(0,0)}});
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-open-debt-bill]');
   if(!button)return;
