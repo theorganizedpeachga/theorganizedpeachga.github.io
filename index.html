@@ -7,6 +7,12 @@
 .calendar-availability-legend .family-badge{border-bottom:3px solid var(--member-color);padding-bottom:.14rem}
 .calendar-availability-entry{border-left:5px solid var(--availability-color)}
 #calendar-photo-import [data-photo-review-row]{min-width:0}
+.dose-confirm-notice{border-left:4px solid #9b643d;background:#fff3df;padding:.62rem .8rem;border-radius:8px}
+.dose-confirm-row{border:1px solid #decbd7;border-radius:11px;background:#fffdfb;padding:.72rem;margin:.58rem 0}
+.dose-confirm-row button{min-height:44px}
+.dose-confirm-row .dose-taken{color:#285948;font-weight:700}
+.care-dose-badge{display:inline-block;margin-inline-start:.18em;border-radius:999px;background:#8a4b34;color:white;line-height:1;font-size:.72em;padding:.2em .31em;font-weight:700}
+.care-dose-badge[hidden]{display:none}
 .planner-style-picker{border:1px solid #dbc8d6;border-radius:11px;margin:.55rem 0;padding:.48rem .65rem}
 .planner-style-picker summary{cursor:pointer;font-weight:650;min-height:36px}
 .planner-style-picker fieldset{margin:.44rem 0;padding:.5rem;border:1px solid #dfd0da;border-radius:9px}
@@ -1581,7 +1587,10 @@ function medicationFields(item={}){
     '<label><input name="current" type="checkbox" '+(item.current===false?'':'checked')+'> Currently takes this medication</label>'+
     '<details><summary>Reminder times (optional)</summary>'+
     medicationPeriods.map(([key,label])=>'<label>'+label+'<input name="'+key+'" type="time" value="'+esc(item.times?.[key]||'')+'"></label>').join('')+
-    '<label><input name="active" type="checkbox" '+(item.active===false?'':'checked')+'> Show reminders in Peach</label></details>';
+    '<label><input name="active" type="checkbox" '+(item.active===false?'':'checked')+'> Show reminders in Peach</label>'+
+    '<label><input name="confirmDose" type="checkbox" '+(item.confirmDose?'checked':'')+'> Nudge me if I haven’t confirmed a scheduled dose</label>'+
+    '<label>Nudge after<select name="confirmDelay">'+[0,15,30,60,120].map(n=>'<option value="'+n+'" '+(n===Number(item.confirmDelay??30)?'selected':'')+'>'+(n===0?'At the scheduled time':n+' minutes after')+'</option>').join('')+'</select></label>'+
+    '<small>Logs a dose you already took. Reminders appear while Peach is open on this device.</small></details>';
 }
 function medicationContact(label,name,phone){
   const tel=medicationPhoneNumber(phone);
@@ -1674,9 +1683,10 @@ document.addEventListener('click',async event=>{
 });
 function medicationEntriesForDate(date){
   return (s.medicationPlans||[]).filter(item=>item.active!==false&&item.current!==false&&item.start<=date)
-    .flatMap(item=>medicationPeriods.filter(([key])=>item.times[key]).map(([key,label])=>({
+    .flatMap(item=>medicationPeriods.filter(([key])=>item.times?.[key]).map(([key,label])=>({
       name:item.name+' · '+item.person,medicationName:item.name,person:item.person,date,time:item.times[key],kind:'Care',medication:true,period:label,
-      instructions:item.instructions
+      medicationId:item.id,doseSlot:key,confirmDose:item.confirmDose===true,
+      confirmDelay:[0,15,30,60,120].includes(Number(item.confirmDelay))?Number(item.confirmDelay):30,instructions:item.instructions
     }))).sort((a,b)=>a.time.localeCompare(b.time));
 }
 function medicationRefillContact(item){return item.refillContact==='doctor'?'doctor':'pharmacy';}
@@ -1696,12 +1706,90 @@ function medicationRefillsForDate(date){
     return entries;
   });
 }
-function medicationToday(){
-  const entries=medicationEntriesForDate(today());
-  return entries.length?'<section aria-labelledby="medication-today"><h3 id="medication-today">Medications today</h3>'+
-    entries.map(entry=>'<button class="billrow" data-page="Care"><span><strong>'+esc(entry.name)+'</strong><small>'+
-      esc(entry.period+' · '+routeClock(routeClockMinutes(entry.time)))+'</small></span></button>').join('')+'</section>':'';
+function doseCheckKey(entry){return [entry.medicationId,entry.date,entry.doseSlot].join('|');}
+function savedDoseChecks(){
+  const value=s.doseChecks;
+  return value&&typeof value==='object'&&!Array.isArray(value)?value:{};
 }
+function doseCheckAt(entry){
+  const checks=savedDoseChecks(),key=doseCheckKey(entry);
+  const stamp=Object.hasOwn(checks,key)?checks[key]:null;
+  return typeof stamp==='string'&&Number.isFinite(Date.parse(stamp))?stamp:'';
+}
+function doseConfirmationState(entry,now=new Date()){
+  if(doseCheckAt(entry))return 'confirmed';
+  if(!entry.confirmDose||entry.date!==dateKey(now)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(entry.time))return 'untracked';
+  const at=new Date(entry.date+'T'+entry.time+':00');
+  return +now>=+at+entry.confirmDelay*60000?'unconfirmed':'scheduled';
+}
+function medicationToday(insideCare=false){
+  const entries=medicationEntriesForDate(today());
+  if(!entries.length)return '';
+  const count=entries.filter(entry=>doseConfirmationState(entry)==='unconfirmed').length;
+  const homeNotice=entries.some(entry=>entry.confirmDose)?'<p id="dose-home-notice" class="dose-confirm-notice" role="status" '+(count?'':'hidden')+'>'+
+    (count?'Care has '+count+(count===1?' dose':' doses')+' not confirmed.':'')+'</p>':'';
+  if(!insideCare)return '<section aria-labelledby="medication-today"><h3 id="medication-today">Medications today</h3>'+homeNotice+
+    entries.map(entry=>'<button class="billrow" data-page="Care"><span><strong>'+esc(entry.name)+'</strong><small>'+
+      esc(entry.period+' · '+routeClock(routeClockMinutes(entry.time)))+'</small></span></button>').join('')+'</section>';
+  return '<section aria-labelledby="medication-today"><h3 id="medication-today">Medications today</h3>'+
+    (entries.some(entry=>entry.confirmDose)?'<p>Only confirm a dose you already took. “Not confirmed” does not mean it was missed.</p>':'')+
+    '<p id="dose-care-status" role="status"></p>'+
+    entries.map(entry=>{
+      const stamp=doseCheckAt(entry),tracked=entry.confirmDose||!!stamp,key=doseCheckKey(entry),nudge=doseConfirmationState(entry)==='unconfirmed';
+      const due=routeClock(routeClockMinutes(entry.time));
+      const confirmed=stamp?new Date(stamp).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):'';
+      const buttons=stamp?'<strong class="dose-taken">Confirmed at '+esc(confirmed)+'</strong> <button type="button" data-dose-undo="'+esc(key)+'">Undo confirmation</button>':
+        '<p class="dose-confirm-notice" role="status" data-dose-nudge="'+esc(key)+'" '+(nudge?'':'hidden')+'>Not confirmed. Already took it? Tap “I took it.”</p>'+
+        '<button type="button" data-dose-confirm="'+esc(key)+'">I took it</button>';
+      return '<article class="dose-confirm-row"><strong>'+esc(entry.name)+'</strong><p>Scheduled: '+esc(due)+' · '+esc(entry.period)+'</p>'+
+        (tracked?buttons:'')+'</article>';
+    }).join('')+'</section>';
+}
+function refreshDoseNudges(){
+  const now=new Date(),entries=medicationEntriesForDate(dateKey(now)),due=entries.filter(entry=>doseConfirmationState(entry,now)==='unconfirmed');
+  const badge=$('care-dose-badge');
+  if(badge){
+    const next=due.length?String(due.length):'';
+    if(badge.textContent!==next){badge.textContent=next;badge.setAttribute('aria-label',next+' dose confirmations pending');}
+    badge.hidden=!next;
+  }
+  const home=$('dose-home-notice');
+  if(home){
+    const next=due.length?'Care has '+due.length+(due.length===1?' dose':' doses')+' not confirmed.':'';
+    if(home.textContent!==next)home.textContent=next;
+    home.hidden=!next;
+  }
+  if(page==='Care'){
+    const keys=new Set(due.map(doseCheckKey));
+    for(const note of document.querySelectorAll('[data-dose-nudge]'))note.hidden=!keys.has(note.dataset.doseNudge);
+  }
+}
+function updateDoseCheck(key,undo){
+  const entry=medicationEntriesForDate(today()).find(record=>doseCheckKey(record)===key);
+  if(!entry||(!entry.confirmDose&&!doseCheckAt(entry))){render();return false;}
+  const checks={...savedDoseChecks()};
+  if(undo){
+    if(!doseCheckAt(entry)||!confirm('Undo the confirmation for '+entry.name+'?'))return false;
+    delete checks[key];
+  }else{
+    if(doseCheckAt(entry))return false;
+    if(!confirm('Already took '+entry.medicationName+' for '+entry.person+', scheduled at '+routeClock(routeClockMinutes(entry.time))+'? This only logs a dose already taken.'))return false;
+    checks[key]=new Date().toISOString();
+  }
+  try{localStorage.setItem('peach-web-test',JSON.stringify({...s,doseChecks:checks}));}
+  catch{alert('Could not save that confirmation on this device.');return false;}
+  s.doseChecks=checks;
+  render();
+  const status=$('dose-care-status');
+  if(status)status.textContent=undo?'Confirmation removed.':'Dose confirmation saved.';
+  return true;
+}
+document.addEventListener('click',event=>{
+  const target=event.target.closest('[data-dose-confirm],[data-dose-undo]');
+  if(target)updateDoseCheck(target.dataset.doseConfirm??target.dataset.doseUndo,target.dataset.doseUndo!==undefined);
+});
+if(typeof setInterval==='function')setInterval(refreshDoseNudges,30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDoseNudges();});
 async function saveMedicationPlan(id,fields){
   const name=fields.name.trim(),person=fields.person.trim();
   if(!name||!person)return alert('Enter the person and medication label.');
@@ -1732,7 +1820,8 @@ async function saveMedicationPlan(id,fields){
   const cleared=!!(newPhotoId||fields.removePhoto);
   const item={id:previous?.id||crypto.randomUUID(),start:previous?.start||today(),name,person,
     times:Object.fromEntries(medicationPeriods.map(([key])=>[key,fields[key]||''])),
-    instructions:String(fields.instructions||'').trim(),active:fields.active==='on',current:fields.current==='on',
+    instructions:String(fields.instructions||'').trim(),active:fields.active==='on',current:fields.current==='on',confirmDose:fields.confirmDose==='on',
+    confirmDelay:[0,15,30,60,120].includes(Number(fields.confirmDelay))?Number(fields.confirmDelay):30,
     photo:cleared?null:previous?.photo||null,
     photoFile:newPhotoId||(cleared?'':previous?.photoFile||''),photoMime:newPhotoMime||(cleared?'':previous?.photoMime||''),
     photoFileName:newPhotoName||(cleared?'':previous?.photoFileName||''),fillDate,refillDate,refillCalendar:!!refillDate&&fields.refillCalendar==='on',refillAlert,refillLead:Number.isInteger(refillLead)?refillLead:5,refillContact:medicationRefillContact(fields)};
@@ -3513,8 +3602,8 @@ if(page==='Meals')h=mealPlanView()+(groceryNotice?'<p role="status">'+esc(grocer
 if(['Lists','Care'].includes(page)){let k=page.toLowerCase();h='<h2>'+({Chores:'Family chores',Meals:'Meal planner',Lists:'Shopping & to-do',Care:'Peach Care'})[page]+'</h2>'+(k==='care'?careInteractionDemo():'')+(k==='lists'&&todoNotice?'<p role="status">'+esc(todoNotice)+'</p>':'')+s[k].map((x,i)=>x.removed||(k==='lists'&&(x.visit||x.grocery))?'':'<div class="item planner-tinted"'+plannerAccent(x)+'><label><input type="checkbox" data-check="'+k+':'+i+'" '+(x.done?'checked':'')+'> '+plannerItemLabel(x)+'</label><p>'+esc(x.person||'')+' '+esc(x.date||'')+'</p>'+
     (x.refill?'<p>Estimated run-out date: '+pretty(x.refill.runsOut)+'</p>':'')+
     (k==='lists'?'<details><summary>Edit task</summary>'+form('todo-task:'+i,todoTaskFields(x),'Save task')+'</details>':'')+
-    plannerRemoveButton(k,i)+'</div>').join('')+(k==='lists'?form('todo-task',todoTaskFields(),'Add task'):form(k,field('name','Care task or refill')+householdPersonField(undefined,'Person')+field('date','Date','date'),'Add item'))+(k==='lists'?choreWeekSummary(true)+choreGoalsView()+choreActivityView()+groceryListView()+dayRouteForm(today())+weeklyWorkLog()+visitTasksView():k==='care'?medicationToday()+refillPlanner()+medicationPlansView()+medicationExportView():'')}
-$('main').innerHTML=plannerUndoView()+h+plannerRemovedView()+(page==='Home'?householdMemberSettings()+settings()+navTabSettings()+peachBackupView():'')+householdNameChoices()+(warning?'<p>'+warning+'</p>':'');$('nav').innerHTML=navTabs().map(x=>'<button class="'+(page===x?'active':'')+'" data-page="'+x+'"><span style="pointer-events:none">'+navIcons[x]+'</span>'+x+'</button>').join('');if(page==='Calendar'&&vehicleLogOpen)showVehicleThumbs($('vehicle-log'));}
+    plannerRemoveButton(k,i)+'</div>').join('')+(k==='lists'?form('todo-task',todoTaskFields(),'Add task'):form(k,field('name','Care task or refill')+householdPersonField(undefined,'Person')+field('date','Date','date'),'Add item'))+(k==='lists'?choreWeekSummary(true)+choreGoalsView()+choreActivityView()+groceryListView()+dayRouteForm(today())+weeklyWorkLog()+visitTasksView():k==='care'?medicationToday(true)+refillPlanner()+medicationPlansView()+medicationExportView():'')}
+$('main').innerHTML=plannerUndoView()+h+plannerRemovedView()+(page==='Home'?householdMemberSettings()+settings()+navTabSettings()+peachBackupView():'')+householdNameChoices()+(warning?'<p>'+warning+'</p>':'');$('nav').innerHTML=navTabs().map(x=>'<button class="'+(page===x?'active':'')+'" data-page="'+x+'"><span style="pointer-events:none">'+navIcons[x]+'</span>'+x+(x==='Care'?'<span id="care-dose-badge" class="care-dose-badge" hidden></span>':'')+'</button>').join('');refreshDoseNudges();if(page==='Calendar'&&vehicleLogOpen)showVehicleThumbs($('vehicle-log'));}
 document.addEventListener('submit',async e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),[a,i,j]=e.target.dataset.action.split(':'),n=Number(f.amount);const billPayUrl=(a==='bill'||a==='billsettings')?safeBillPayUrl(f.billPayUrl):'';if(billPayUrl===null)return alert('Enter an official payment link starting with https://, or leave it blank.');if(a==='customize-chore-room'||a==='customize-chore-template'){saveChoreCustomization(a,f);return}if(a==='chore-goal'){saveChoreGoal(f);return}if(a==='chore-goal-contribution'){await saveChoreContribution(i,f);return}if(a==='chore-goal-attachment'){await saveGoalAttachment(i,j,f);return}if(a==='chore-goal-weekly'){saveChoreWeeklyPlan(i,f);return}if(a==='chore-proof'){await completeChoreProof(i,f,j||'chores');return}if(a==='chore-rotation'){saveChoreRotation(i,f);return}if(a==='assign-room-chores'){assignRoomChores(f,new FormData(e.target).getAll('choices'));return}if(a==='add-room-chore'){addRoomChore(f);return}if(a==='family-profile'){await saveFamilyProfile(f);return}if(a==='family-member'){saveHouseholdMember(f);return}if(a==='todo-task'||a==='lists'){saveTodoTask(i,f);return}if(a==='room-chore-member'){const name=saveTaskAssignee({newPerson:f.name});if(!name)return alert('Enter a name.');chorePickerPerson=name;s.lastRoomChorePerson=name;roomPickNotice=name+' is ready to assign.';save();return}if(['chore-chart','meal-plan','grocery-item'].includes(a)){saveHouseholdEntry(a,i,f);return}if(a==='medication-plan'){await saveMedicationPlan(i,f);return}if(a==='refill-plan'){saveRefill(f);return}if(a==='day-route'){showDayRoute(f);return}if(a==='work-log'){saveWorkLog(i,f);return}if(a==='visit'){saveVisit(i,f);return}if(a==='follow-up'){saveFollowUp(f);return}if(a==='calendar-edit'){updateCalendarEntry(i,j,f);return}if(a==='vehicle-profile'){await saveVehicleProfile(i,f);return}if(a==='vehicle-service'){saveVehicleService(i,j,f);return}if(a==='event-media'){await saveEventMemories(i,new FormData(e.target).getAll('memories'));return}if(a==='peach-export'||a==='peach-preview'){await peachBackupForm(a,f,e.target.querySelector('button'));return}if(a==='icon'||a==='attach'){let b=s.bills[i],target=a==='icon'?b:b.payments[j],old={...target};let file=a==='icon'?f.photo:f.receipt;if(file?.size){if(file.size>20000000||(!file.type.startsWith('image/')&&file.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!['image/jpeg','image/png','image/webp',...(a==='attach'?['application/pdf']:[])].includes(file.type))return alert('Choose a supported image or PDF');try{target[a==='icon'?'photo':'receipt']=await readReceipt(file)}catch{return alert('Could not read file')}}if(a==='icon'){applyPlannerStyle(target,f);if(f.removephoto)delete target.photo}try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{for(let k of Object.keys(target))delete target[k];Object.assign(target,old);return alert('Storage full or unavailable. Not saved.')}openBill=a==='attach'?+i:null;render();alert(a==='icon'?'Icon saved':'Attachment saved');return}else if(a==='appearance'){s.textsize=f.textsize;s.graph=f.graph;s.animations=f.animations!=='off';s.showBillSetAsides=f.billsetaside!=='hide'}else if(a==='income')s.income=n;else if(a==='bill'){if(!Number.isFinite(n)||n<=0||!f.name.trim()||!f.date)return alert('Enter a bill name, positive amount and due date.');if(f.endDate&&f.endDate<f.date)return alert('Final payment date must be on or after the due date.');s.bills.push({uid:crypto.randomUUID(),name:f.name,amount:n,date:f.date,plan:0,payments:[],billPayUrl,repeat:f.repeat,endDate:f.endDate||'',remind:Number(f.remind),anchor:Number(f.date.slice(-2))});applyPlannerStyle(s.bills.at(-1),f);setPayoff(s.bills[s.bills.length-1],f.payoff);setLoan(s.bills[s.bills.length-1],f);moneySection='Bills'}else if(a==='checkadd'){if(!Number.isFinite(n)||n<0||!f.date)return;s.checks??=[];s.checks.push({name:f.name,date:f.date,frequency:f.frequency,expected:n,actual:null,allocations:{}});selectedCheck=s.checks.length-1}else if(a==='checkedit'){if(!Number.isFinite(n)||n<0||!f.date)return;let p=s.checks[selectedCheck];Object.assign(p,{name:f.name,date:f.date,frequency:f.frequency,expected:n});if(!p.generated&&p.series){for(let q of s.checks.filter(x=>x.generated&&x.series===p.series)){q.name=f.name;q.expected=n;q.frequency=f.frequency}}}else if(a==='essentialreserve'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].essentialReserve=n}else if(a==='schedule'){let obj=i==='bill'?s.bills.find(b=>b.uid===j):s.goals[Number(j)];if(!obj||!Number.isFinite(n)||n<0)return;if(f.endDate&&f.endDate<f.date)return alert('Last date must be on or after first date');obj.schedule={frequency:f.frequency,date:f.date,amount:n,source:f.source,endDate:f.endDate||''};if(i==='bill'){obj.endDate=f.endDate||'';if(f.payoff!==''&&Number.isFinite(Number(f.payoff))&&Number(f.payoff)>=0){obj.payoffGroup??=crypto.randomUUID();let group=obj.payoffGroup,baseline=s.bills.filter(x=>x.payoffGroup===group).reduce((a,x)=>a+x.payments.filter(p=>p.date>=today()).reduce((v,p)=>v+Number(p.amount),0),0);for(let b of s.bills.filter(x=>x.payoffGroup===group)){b.payoffAmount=Number(f.payoff);b.payoffSince=today();b.payoffBaseline=baseline}}}}else if(a==='checkbatch'){let p=s.checks[selectedCheck],alloc={...p.allocations},sav={...p.savings};for(let b of s.bills){let key='bill_'+b.uid;if(!(key in f))continue;let v=Number(f[key]),other=s.checks.reduce((a,x)=>a+(x===p?0:Number(x.allocations?.[b.uid]||0)),0);if(!Number.isFinite(v)||v<0||v+other>b.amount-paid(b)+.00001)return alert('Check planned amount for '+b.name);alloc[b.uid]=v}for(let j=0;j<s.goals.length;j++){let v=Number(f['saving_'+j]||0);if(!Number.isFinite(v)||v<0)return;sav[j]=v}p.allocations=alloc;p.savings=sav;for(let b of s.bills)if(b.uid&&('bill_'+b.uid in f))b.plan=s.checks.reduce((a,x)=>a+Number(x.allocations?.[b.uid]||0),0)}else if(a==='saveplan'){let p=s.checks[Number(f.check)];if(!p||!Number.isFinite(n)||n<0)return;p.savings??={};p.savings[i]=n}else if(a==='checkactual'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].actual=n}else if(a==='billallocate'||a==='checkallocate'){if(a==='billallocate')selectedCheck=Number(f.check);let b=s.bills.find(x=>x.uid===i),p=s.checks[selectedCheck];if(!b||!p||!Number.isFinite(n)||n<0)return;let other=s.checks.reduce((sum,x)=>sum+(x===p?0:Number(x.allocations?.[i]||0)),0);if(n+other>b.amount-paid(b)+.00001)return alert('Combined plans cannot exceed the remaining bill balance');p.allocations[i]=n;b.plan=n+other}else if(a==='billsettings'){let b=s.bills[i];if(f.endDate&&f.endDate<(f.date||b.date))return alert('Final payment date must be on or after the due date.');b.billPayUrl=billPayUrl;applyPlannerStyle(b,f);setPayoff(b,f.payoff);setLoan(b,f);b.endDate=f.endDate||'';if(b.schedule)b.schedule.endDate=b.endDate;b.repeat=f.repeat;b.remind=Number(f.remind);if(!b.nextCreated){if(f.date&&b.date!==f.date){b.date=f.date;b.anchor=Number(b.date.slice(-2))}else b.anchor||=Number(b.date.slice(-2));if(n>=paid(b)&&n>0)b.amount=n}openBill=null}else if(a==='plan'){if(!Number.isFinite(n)||n<0)return;s.bills[i].plan=Math.min(n,Math.max(0,s.bills[i].amount-paid(s.bills[i])));openBill=null}else if(a==='pay'){let b=s.bills[i];if(n<=0||n>b.amount-paid(b)+.00001)return alert('Enter an amount within the remaining balance');let attachment=null;if(f.receipt?.size){if(f.receipt.size>20000000||(!f.receipt.type.startsWith('image/')&&f.receipt.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!/^image\//.test(f.receipt.type)&&f.receipt.type!=='application/pdf')return alert('Choose an image or PDF');try{attachment=await readReceipt(f.receipt)}catch{return alert('Could not read attachment')}}if(n>b.amount-paid(b)+.00001)return alert('Balance changed; check amount');let oldPlan=Number(b.plan)||0;let payment={amount:n,date:f.date,receipt:attachment,planApplied:Math.min(oldPlan,n)};b.payments.push(payment);b.plan=Math.max(0,Math.round((oldPlan-n)*100)/100);let left=n;payment.checkApplied=[];for(let p of (s.checks||[]).slice().sort((a,b)=>a.date.localeCompare(b.date))){let v=Number(p.allocations?.[b.uid]||0),used=Math.min(v,left);if(used){p.allocations[b.uid]=Math.round((v-used)*100)/100;payment.checkApplied.push({index:s.checks.indexOf(p),amount:used});left-=used}}if(b.amount-paid(b)<.00001)b.plan=0;try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{b.payments.pop();b.plan=oldPlan;for(let x of payment.checkApplied||[])s.checks[x.index].allocations[b.uid]+=x.amount;return alert('Device storage is full or unavailable. Payment was not saved. Try a smaller attachment or no attachment.')}openBill=+i;if(Math.abs(b.amount-paid(b))<.00001){if(b.endDate&&b.repeat!=='One-time'&&nextDate(b)>b.endDate){earn('payoff:'+b.uid,'🏆','Final payment completed!',b.name+' · '+money(b.amount),true);return}earn('first-bill','🏅','Bill paid in full!',b.name+' · '+money(b.amount));return}}else if(a==='goal'){if(n<=0)return;s.goals.push({name:f.name,target:n,value:0})}else if(a==='goalpay'){let g=s.goals[i],before=g.value;g.value+=n;if(before<g.target&&g.value>=g.target){earn('goal:'+i,'🥇','Goal achieved!',g.name+' · '+money(g.target),true);return}}else if(a==='events'){if(isCalendarAway(f.category)&&f.throughDate&&f.throughDate<f.date)return alert('The last day away cannot be before the first day.');if(f.repeat==='Quarterly'&&f.endDate&&f.endDate<f.date)return alert('The end date must be on or after the first event.');if(!isCalendarAway(f.category)&&calendarFamilyAway(f.date)&&!confirm('Family vacation is on the calendar for '+pretty(f.date)+'. Add this event anyway?'))return;s.events.push({...f,person:f.category==='Family vacation'?'':isCalendarAvailability(f.category)?saveTaskAssignee(f):f.person||'',countdown:f.countdown==='on',repeat:f.repeat==='Quarterly'?'Quarterly':'One-time',endDate:f.repeat==='Quarterly'?f.endDate||'':'',done:false});}else s[a].push({...f,done:false});save()});document.addEventListener('click',e=>{let d=e.target.dataset;if(d.page){page=d.page;editing=false;selected=null;render();window.scrollTo(0,0)}if(d.move!==undefined){let i=+d.move;if(i>0){[s.bills[i-1],s.bills[i]]=[s.bills[i],s.bills[i-1]];save()}}});document.addEventListener('change',e=>{if(e.target.dataset.check){let [k,i]=e.target.dataset.check.split(':');const item=s[k][i];
   if(k==='chores'||(k==='meals'&&isCookingChore(item))){commitChoreCompletion(item,e.target.checked);return;}
   item.done=e.target.checked;
