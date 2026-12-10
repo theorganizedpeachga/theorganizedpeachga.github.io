@@ -1721,7 +1721,7 @@ function saveAccountCardBalance(key,value){
   if(Number.isNaN(cents))return alert('Enter a balance, use 0, or leave it blank.');
   const balances={...savedAccountBalances()};
   if(cents===null)delete balances[key];
-  else if(balances[key]?.cents!==cents||!schedulePhotoValidDate(balances[key]?.date))balances[key]={cents,date:today()};
+  else if(key==='bills'||balances[key]?.cents!==cents||!schedulePhotoValidDate(balances[key]?.date))balances[key]={cents,date:today()};
   const pending={...s,manualAccountBalances:balances};
   try{localStorage.setItem('peach-web-test',JSON.stringify(pending))}
   catch{return alert('Balance wasn’t saved. Your old balance was kept.')}
