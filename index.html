@@ -688,21 +688,47 @@ document.addEventListener('click',e=>{let i=e.target.closest('[data-iconopen]')?
 function earn(key,medal,title,detail,balloons=false){s.achievements??=[];if(!s.achievements.some(x=>x.key===key))s.achievements.push({key,medal,title,date:today()});save();celebrate(title,detail,medal,balloons)}
 function achievements(){return '<h2>My achievements</h2><div class="grid">'+(s.achievements||[]).map(x=>'<div class="tile"><strong>'+esc(x.medal)+'</strong>'+esc(x.title)+'<small>'+pretty(x.date)+'</small></div>').join('')+'</div>'+(!(s.achievements||[]).length?'<p class="muted">Your medals will appear here as you reach milestones.</p>':'') }
 document.addEventListener('click',e=>{let btn=e.target.closest('[data-editplan]');if(!btn)return;let i=+btn.dataset.editplan,b=s.bills[i];let existing=document.getElementById('inlineplan'+i);if(existing){existing.remove();return}let f=document.createElement('form');f.id='inlineplan'+i;f.dataset.action='plan:'+i;f.innerHTML='<label>Planned payment ($)<input name="amount" type="number" inputmode="decimal" min="0" step=".01" required value="'+Number(b.plan||0).toFixed(2)+'"></label><button>Save planned amount</button>';btn.closest('.billthree').after(f);f.elements.amount.focus();f.elements.amount.select()});function setPayoff(b,value){if(value==null||value==='')return;let n=Number(value);if(!Number.isFinite(n)||n<0)return;b.payoffGroup??=crypto.randomUUID();let group=s.bills.filter(x=>x.payoffGroup===b.payoffGroup);let baseline=group.reduce((a,x)=>a+x.payments.filter(p=>p.date>=today()).reduce((v,p)=>v+Number(p.amount),0),0);for(let x of group){x.payoffAmount=n;x.payoffSince=today();x.payoffBaseline=baseline}}
+function statementLoanContacts(lines){
+  const definitions={
+    lenderName:/^(?:loan servicer|lender(?: name)?|creditor(?: name)?|assignee(?: name)?)\s*[:=]\s*(.*)$/i,
+    lenderPhone:/^(?:payment phone(?: number)?|pay by phone|customer service (?:phone|number)|loan servicing phone)\s*[:=]?\s*(.*)$/i,
+    payAddress:/^(?:payment mailing address|mail payments to|send payments to)\s*[:=]\s*(.*)$/i,
+    billPayUrl:/^(?:official payment website|payment website|payment portal|online payment website|pay online at)\s*[:=]?\s*(.*)$/i
+  },out={};
+  for(const [k,re] of Object.entries(definitions)){
+    const found=new Set();
+    for(let i=0;i<lines.length;i++){
+      const m=lines[i].match(re);if(!m)continue;
+      let v=(m[1]||lines[i+1]||'').trim();
+      if(k==='lenderPhone'){
+        if(!/^(?:\+?1[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]?\d{3}[ .-]?\d{4}$/.test(v))continue;
+      }else if(k==='billPayUrl'){
+        if(!/^https:\/\//i.test(v)&&/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[a-z0-9/_-]*)?$/i.test(v))v='https://'+v;
+        v=safeBillPayUrl(v);if(!v||/[?#]/.test(v))continue;
+      }else if(!v||v.length>150||/[:=]/.test(v)||!/[a-z]/i.test(v)||(k==='payAddress'&&!/\b\d{5}(?:-\d{4})?$/.test(v)))continue;
+      found.add(v);
+    }
+    if(found.size===1)out[k]=[...found][0];
+  }
+  return out;
+}
 const loanStatementLabels={
   principal:'(?:current (?:loan )?principal balance|outstanding principal(?: balance)?|unpaid principal(?: balance)?|remaining principal balance|principal balance|UPB)',
   apr:'(?:current (?:annual )?interest rate|(?:fixed |annual |note |loan )?interest rate)',
   pi:'(?:(?:regular |scheduled |monthly )?principal (?:and|&|\\+) interest(?: payment)?|(?:regular |scheduled |monthly )?P\\s*&\\s*I(?: payment)?)',
   count:'(?:(?:number of )?(?:scheduled )?payments remaining|remaining (?:number of )?payments)',
-  original:'(?:original (?:loan amount|principal(?: balance)?))',
+  original:'(?:amount financed|original (?:loan amount|principal(?: balance)?))',
+  disclosedApr:'(?:annual percentage rate(?: \\(APR\\))?|APR)',
+  dueAmount:'(?:(?:regular |scheduled )?(?:monthly|weekly) payment(?: amount)?|regular payment amount|amount of each payment)',
   term:'(?:original (?:number of payments|term(?: in (?:months|payments))?)|loan term in months)'
 };
-const loanStatementFieldNames={principal:'principal balance',apr:'interest rate',pi:'principal + interest payment',count:'payments remaining',original:'original loan amount',term:'original term'};
+const loanStatementFieldNames={principal:'principal balance',apr:'interest rate',pi:'principal + interest payment',count:'payments remaining',original:'amount financed',term:'original term',disclosedApr:'disclosed APR',dueAmount:'regular payment amount',lenderName:'lender or servicer',lenderPhone:'payment phone',payAddress:'payment mailing address',billPayUrl:'payment website'};
 function parseLoanStatement(text){
   const lines=String(text||'').normalize('NFKC').split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(0,1200);
   const result={};
   for(const [key,pattern] of Object.entries(loanStatementLabels)){
     const prefix=new RegExp('^'+pattern+'(?=\\s|[:=]|$)\\s*[:=]?\\s*','i');
-    const amount=key==='apr'?/^(\d{1,2}(?:\.\d{1,6})?)\s*%$/:key==='count'||key==='term'?/^(\d{1,4})(?:\s+(?:months|payments))?$/i:/^\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}|(?:\d{1,3}(?:,\d{3})+|\d+))$/;
+    const amount=key==='apr'||key==='disclosedApr'?/^(\d{1,2}(?:\.\d{1,6})?)\s*%$/:key==='count'||key==='term'?/^(\d{1,4})(?:\s+(?:months|payments))?$/i:/^\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}|(?:\d{1,3}(?:,\d{3})+|\d+))$/;
     const values=new Set();
     for(let i=0;i<lines.length;i++){
       const match=lines[i].match(prefix);if(!match)continue;
@@ -711,7 +737,7 @@ function parseLoanStatement(text){
     }
     if(values.size===1)result[key]=values.values().next().value;
   }
-  return result;
+  return {...result,...statementLoanContacts(lines)};
 }
 const statementPdfModules=Object.freeze([
   ['pdf.min.mjs','522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42'],
@@ -824,11 +850,23 @@ function previewLoanDraft(form,block){
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-preview-loan-draft]');if(button)previewLoanDraft(button.form,button.closest('[data-loan-prefill]'));
 });
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-new-loan-principal],[data-new-loan-pi]');
+  if(!button)return;
+  const form=button.form,block=button.closest('[data-loan-prefill]'),principal=button.hasAttribute('data-new-loan-principal');
+  const to=form.elements.namedItem(principal?'loan_principal':'loan_pi'),from=form.elements.namedItem(principal?'loan_original':'amount');
+  const status=block.querySelector('[data-loan-import-status]');
+  if(to.value!==''){status.textContent='That loan field already has a value. Edit it directly if it needs updating.';return;}
+  if(!from.value||!Number.isFinite(Number(from.value))||Number(from.value)<=0){status.textContent='Enter the '+(principal?'amount financed':'regular payment')+' first.';return;}
+  to.value=from.value;form.elements.namedItem('loanEnabled').checked=true;
+  status.textContent='Copied into the draft for you to review. Nothing has been saved yet.';
+  previewLoanDraft(form,block);
+});
 function loanImportFields(){
   return '<details data-loan-prefill><summary>Prefill from a loan statement (optional)</summary><p>Choose a PDF with selectable text or a plain text file, or paste the relevant lines. Peach reads it on this device and never uploads the statement. Review all fields before saving.</p>'+
     '<label>Loan statement<input type="file" data-loan-statement-file accept=".pdf,.txt,application/pdf,text/plain"></label>'+
     '<label>Or paste statement text<textarea data-loan-statement-text rows="3" maxlength="40000" placeholder="Principal balance, interest rate, principal + interest payment…"></textarea></label>'+
-    '<button type="button" data-read-loan-statement>Fill blank loan fields</button><p data-loan-import-status role="status"></p><button type="button" data-preview-loan-draft>Preview payoff estimate</button><p data-loan-preview-status role="status"></p></details>';
+    '<button type="button" data-read-loan-statement>Fill blank loan fields</button><p data-loan-import-status role="status"></p><details><summary>Starting a brand-new loan?</summary><button type="button" data-new-loan-principal>Use the financed amount as the starting balance</button><button type="button" data-new-loan-pi>Use payment as principal + interest only</button><p>Use the first option only before any payments. Use the second only if the regular payment has no separately added charges or fees.</p></details><button type="button" data-preview-loan-draft>Preview payoff estimate</button><p data-loan-preview-status role="status"></p></details>';
 }
 document.addEventListener('click',async event=>{
   const btn=event.target.closest('[data-read-loan-statement]');if(!btn)return;
@@ -842,17 +880,33 @@ document.addEventListener('click',async event=>{
     if(!form.isConnected)return;
     const filled=[];
     for(const [key,value] of Object.entries(values)){
-      const field=form.elements.namedItem('loan_'+key);
+      const field=form.elements.namedItem(key==='billPayUrl'?'billPayUrl':key==='dueAmount'?'amount':'loan_'+key);
       if(field&&field.value===''){field.value=String(value);filled.push(loanStatementFieldNames[key]);}
     }
-    if(filled.length){form.elements.namedItem('loanEnabled').checked=true;status.textContent='Filled '+filled.join(', ')+'. Check the entries, then save. Nothing has been saved yet.';}
+    if(filled.length){form.elements.namedItem('loanEnabled').checked=true;status.textContent='Filled '+filled.join(', ')+'. Check the entries and confirm the payment website with your lender before saving. Nothing has been saved yet.';}
     else status.textContent=Object.keys(values).length?'The matching fields were already filled. Nothing changed.':'No clear loan amounts found. Paste the exact labeled lines or fill in the fields manually.';
     previewLoanDraft(form,block);
   }catch(err){status.textContent=err?.name==='PasswordException'?'This PDF is password-protected. Paste the relevant text or enter the fields manually.':err?.message?.startsWith('The PDF reader')||err?.message?.startsWith('Calculator')||err?.message?.startsWith('This looks')||err?.message?.startsWith('Choose')||err?.message?.startsWith('Pick')?err.message:'Couldn’t read that PDF on this device. Paste the relevant text or enter the fields manually.';}
   finally{btn.disabled=false;}
 });
-function loanFields(b){let l=b.loan||{};return '<details '+(b.loan?'open':'')+'><summary>Loan & payoff tracker (optional)</summary><label><input type="checkbox" name="loanEnabled" '+(b.loan?'checked':'')+'> Track loan payoff</label>'+loanImportFields()+[['original','Original loan amount'],['principal','Current lender principal balance'],['apr','Annual interest rate (%)'],['term','Original number of payments'],['count','Lender-confirmed payments remaining'],['pi','Regular principal + interest payment (exclude escrow)'],['escrow','Escrow per payment'],['extra','Extra principal per payment (projection only)']].map(([k,t])=>'<label>'+t+'<input type="number" min="0" step="'+(k==='apr'?'any':['term','count'].includes(k)?'1':'.01')+'" name="loan_'+k+'" value="'+(l[k]??'')+'"></label>').join('')+'<small>Use lender statement figures. Estimates assume fixed interest and regular payments.</small></details>'}
-function setLoan(b,f){if(!f.loanEnabled){delete b.loan;return}let l={};for(let k of ['original','principal','apr','term','count','pi','escrow','extra'])if(f['loan_'+k]!==''&&f['loan_'+k]!=null)l[k]=Number(f['loan_'+k]);b.loanGroup??=crypto.randomUUID();let group=s.bills.filter(x=>x.loanGroup===b.loanGroup);const previous=b.loan;l.baseline=previous&&previous.principal===l.principal&&previous.baseline!=null?previous.baseline:group.filter(x=>!x.removed&&paid(x)>=x.amount).length;for(let x of group)x.loan={...l}}
+function loanContactsForm(l){
+  return '<label>Lender or loan servicer<input name="loan_lenderName" maxlength="100" value="'+esc(l.lenderName||'')+'"></label>'+
+    '<label>Payment or servicing phone<input name="loan_lenderPhone" type="tel" maxlength="28" value="'+esc(l.lenderPhone||'')+'"></label>'+
+    '<label>Payment mailing address (optional)<input name="loan_payAddress" maxlength="150" value="'+esc(l.payAddress||'')+'"></label>';
+}
+function loanContactsSummary(b){
+  const l=b.loan;if(!l)return '';
+  const phone=String(l.lenderPhone||''),digits=phone.replace(/[^\d+]/g,'');
+  const line=(label,value)=>value==null||value===''?'':'<p>'+label+': '+esc(value)+'</p>';
+  return '<div class="item"><h4>Loan & payment details</h4>'+
+    line('Lender or servicer',l.lenderName)+line('Scheduled payment',money(b.amount)+' · '+(b.repeat||'One-time'))+
+    line('Amount financed',l.original==null?null:money(l.original))+line('Loan interest rate',l.apr==null?null:l.apr+'%')+
+    line('Disclosed APR',l.disclosedApr==null?null:l.disclosedApr+'%')+
+    (phone?'<p>Payment phone: '+(/^\+?\d{10,11}$/.test(digits)?'<a href="tel:'+esc(digits)+'">'+esc(phone)+'</a>':esc(phone))+'</p>':'')+
+    line('Payment mailing address',l.payAddress)+billPayShortcut(b)+'</div>';
+}
+function loanFields(b){let l=b.loan||{};return '<details '+(b.loan?'open':'')+'><summary>Loan & payoff tracker (optional)</summary><label><input type="checkbox" name="loanEnabled" '+(b.loan?'checked':'')+'> Track loan payoff</label>'+loanImportFields()+loanContactsForm(l)+[['original','Amount financed / original loan amount'],['principal','Current lender principal balance'],['apr','Loan interest rate (%)'],['disclosedApr','Disclosed APR (%) · optional'],['term','Original number of payments'],['count','Lender-confirmed payments remaining'],['pi','Regular principal + interest payment (exclude escrow)'],['escrow','Escrow per payment'],['extra','Extra principal per payment (projection only)']].map(([k,t])=>'<label>'+t+'<input type="number" min="0" step="'+((k==='apr'||k==='disclosedApr')?'any':['term','count'].includes(k)?'1':'.01')+'" name="loan_'+k+'" value="'+(l[k]??'')+'"></label>').join('')+'<small>Use lender statement figures. Estimates assume fixed interest and regular payments.</small></details>'}
+function setLoan(b,f){if(!f.loanEnabled){delete b.loan;return}let l={};for(let k of ['original','principal','apr','disclosedApr','term','count','pi','escrow','extra'])if(f['loan_'+k]!==''&&f['loan_'+k]!=null)l[k]=Number(f['loan_'+k]);for(const k of ['lenderName','lenderPhone','payAddress']){const v=String(f['loan_'+k]||'').trim().slice(0,150);if(v)l[k]=v;}b.loanGroup??=crypto.randomUUID();let group=s.bills.filter(x=>x.loanGroup===b.loanGroup);const previous=b.loan;l.baseline=previous&&previous.principal===l.principal&&previous.baseline!=null?previous.baseline:group.filter(x=>!x.removed&&paid(x)>=x.amount).length;for(let x of group)x.loan={...l}}
 function loanPeriods(balance,rate,payment){if(!Number.isFinite(balance)||!Number.isFinite(rate))return null;if(balance===0)return 0;if(!(payment>0)||payment<=balance*rate)return null;return Math.ceil(rate===0?balance/payment:-Math.log1p(-balance*rate/payment)/Math.log1p(rate))}
 function loanCard(b){let l=b.loan;if(!l)return '';let group=s.bills.filter(x=>x.loanGroup===b.loanGroup),completed=Math.max(0,group.filter(x=>paid(x)>=x.amount).length-(l.baseline||0)),count=l.count==null?null:Math.max(0,l.count-completed),periods=({Weekly:52,'Every two weeks':26,Monthly:12,Quarterly:4,Yearly:1})[b.repeat]||12,rate=l.apr/100/periods,base=loanPeriods(l.principal,rate,l.pi),extra=loanPeriods(l.principal,rate,l.pi+(l.extra||0));return '<div class="item" style="background:#e9def5;color:#211821"><h3>Loan payoff tracker</h3><div class="grid">'+tile('Lender count at setup',l.count??'Not entered')+tile('Tracked payments left',count??'Not entered')+tile('Principal at last update',l.principal==null?'Not entered':money(l.principal))+tile('Estimated payments with extra',Number.isFinite(extra)?extra:'Not available')+'</div>'+(Number.isFinite(base)&&Number.isFinite(extra)?'<p>Extra principal could save '+Math.max(0,base-extra)+' payment periods.</p>':'')+'<small>Tracked count is not lender-confirmed. Projection uses last entered principal; update from statement. Extra principal is not recorded as an actual payment here.</small></div>'}
 function recurrenceFields(b={}){return '<label>Repeats<select name="repeat">'+peachFrequencies.map(x=>'<option value="'+x+'" '+(x===(b.repeat||'One-time')?'selected':'')+'>'+(x==='Quarterly'?'Quarterly (every 3 months)':x)+'</option>').join('')+'</select></label><label>Reminder days before due<select name="remind">'+[0,1,3,7].map(x=>'<option value="'+x+'" '+(x===Number(b.remind??7)?'selected':'')+'>'+x+' days</option>').join('')+'</select></label><label>Final payment date (optional)<input type="date" name="endDate" value="'+esc(b.endDate||'')+'"></label><label>Total remaining payoff balance (optional)<input type="number" name="payoff" min="0" step=".01" placeholder="Not the weekly payment" value="'+(payoffRemaining(b)??'')+'"></label>'+loanFields(b)}
@@ -1635,12 +1689,42 @@ function compareExtraLoan(principal,rate,frequency,payment,extra,oneTime){
   const interest=rows=>rows.reduce((n,x)=>n+x.interest,0);
   return {fewer:Math.max(0,base.length-projected.length),interestSaved:Math.max(0,interest(base)-interest(projected))/100,count:projected.length};
 }
+function compareWeeklyLoan(principal,rate,monthlyPayment,weekly){
+  if(!Number.isFinite(weekly)||weekly<0.01)return null;
+  const monthlyPlan=amortizeRegularLoan(principal,rate,12,monthlyPayment);
+  const weeklyPlan=amortizeRegularLoan(principal,rate,52,weekly);
+  if(!monthlyPlan||!weeklyPlan)return null;
+  const interest=rows=>rows.reduce((sum,r)=>sum+r.interest,0)/100;
+  return {months:monthlyPlan.length,weeks:weeklyPlan.length,interestDifference:interest(monthlyPlan)-interest(weeklyPlan)};
+}
+function weeklyLoanForm(payment){
+  const weekly=Math.ceil(payment*12/52*100)/100;
+  return '<div class="item"><h4>Monthly vs. weekly</h4>'+
+    '<p>Starts with about the same total per year. Change the weekly amount to compare another budget.</p>'+
+    '<label>Weekly amount<input data-weekly-amount type="number" min=".01" step=".01" inputmode="decimal" value="'+weekly+'"></label>'+
+    '<label><input type="checkbox" data-weekly-allowed> Compare assuming simple interest and immediate credit for each weekly payment</label>'+
+    '<button type="button" data-estimate-weekly>Compare weekly payments</button><p data-weekly-result role="status"></p>'+
+    '<small>If the lender holds partial payments, the estimate doesn’t apply. Keep paying the required amount on time unless your lender approves a different schedule.</small></div>';
+}
+document.addEventListener('click',event=>{
+  const b=event.target.closest('[data-estimate-weekly]');if(!b)return;
+  const panel=b.closest('[data-extra-scenario]'),d=panel.dataset,out=panel.querySelector('[data-weekly-result]');
+  if(!panel.querySelector('[data-weekly-allowed]').checked){out.textContent='Select the assumption to compare. This won’t change your loan plan.';return;}
+  const input=panel.querySelector('[data-weekly-amount]'),weekly=Number(input.value),monthly=Number(d.payment);
+  if(!input.validity.valid||!weekly){out.textContent='Enter a weekly amount greater than zero.';return;}
+  const x=compareWeeklyLoan(Number(d.principal),Number(d.rate),monthly,weekly);
+  if(!x){out.textContent='That weekly amount doesn’t produce a reliable payoff estimate. Try a larger amount.';return;}
+  const delta=x.interestDifference;
+  out.textContent=money(weekly)+' for about '+x.weeks+' weekly payments vs. '+money(monthly)+' for '+x.months+' monthly payments. '+
+    (Math.abs(delta)<.01?'No estimated difference in interest.':'About '+money(Math.abs(delta))+(delta>0?' less':' more')+' interest with weekly payments.')+
+    (weekly*52+.005<monthly*12?' This is less per year than the required plan and may leave payments short.':'');
+});
 function extraLoanForm(principal,rate,frequency,payment,extra){
   return '<details><summary>What if I pay extra?</summary><div data-extra-scenario data-principal="'+principal+'" data-rate="'+rate+'" data-frequency="'+frequency+'" data-payment="'+payment+'">'+
     '<label>Extra principal each payment<input data-extra-regular type="number" min="0" step=".01" inputmode="decimal" value="'+(Number(extra)||'')+'"></label>'+
     '<label>One-time extra principal now<input data-extra-once type="number" min="0" step=".01" inputmode="decimal"></label>'+
     '<button type="button" data-estimate-extra>Compare payments</button><p data-extra-result role="status"></p>'+
-    '<small>For comparison only. Assumes your lender applies the extra to principal right away and your regular payment doesn’t change.</small></div></details>';
+    '<small>For comparison only. Assumes your lender applies the extra to principal right away and your regular payment doesn’t change.</small>'+(frequency===12?weeklyLoanForm(payment):'')+'</div></details>';
 }
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-estimate-extra]');if(!button)return;
@@ -1671,7 +1755,7 @@ function regularLoanEstimate(b){
     (history.length?'<details><summary>See estimated breakdown for recorded payments</summary><ol>'+history.map(row).join('')+'</ol></details>':'')+
     '<small>Starts from the lender principal you entered. A fully recorded bill cycle advances one estimated regular payment. Partial, late, or extra payments can differ. Excludes escrow and fees; doesn’t change your lender balance.</small></section>';
 }
-function debtView(){const {rows,total,monthly,unknown,known}=debtOverview();return '<h2>💳 My Debt</h2><div class="grid">'+tile('Known remaining balances',known?money(total):'Not entered')+tile('Estimated monthly payments',money(monthly))+'</div><p>Totals include balances you’ve entered for loans and lease-to-own bills. A regular bill amount isn’t your payoff balance.</p>'+(unknown?'<p>'+unknown+(unknown===1?' debt is':' debts are')+' missing a balance and not included in the total.</p>':'')+'<button data-moneysection="Bills">＋ Add or edit a financed bill</button>'+rows.map(x=>{let b=x.b,icon=typeof defaultIcon==='function'?defaultIcon(b):'💳';let date='Not available';if(Number.isFinite(x.extra)&&x.freq){let d=new Date(b.date+'T12:00:00');d.setDate(d.getDate()+Math.round(Math.max(0,x.extra-1)*365.25/x.freq));if(Number.isFinite(+d))date=d.toLocaleDateString('en-US',{month:'short',year:'numeric'})}return '<div class="item"><h3>'+esc(icon)+' '+esc(b.name)+'</h3><div class="grid">'+tile('Remaining balance',Number.isFinite(x.bal)?money(x.bal):'Not entered')+tile('Monthly equivalent',x.monthly==null?'Not available':money(x.monthly))+tile('Estimated payoff',date)+tile('Monthly money freed at payoff',x.monthly==null?'Not available':money(x.monthly))+'</div>'+(Number.isFinite(x.base)&&Number.isFinite(x.extra)?'<p>Extra principal scenario: '+x.extra+' payment periods vs '+x.base+' without extra.</p>':'')+(x.l?loanCard(b)+regularLoanEstimate(b):'')+(b.leaseSnapshot?billLeaseSnapshotView(b):'')+'<button type="button" data-open-debt-bill="'+x.index+'">Edit this debt’s bill</button></div>'}).join('')+(rows.length?'':'<p>No financed bills yet. Add a bill and enter its payoff balance or loan details.</p>')+'<p>Fixed-rate projections only; actual payoff depends on lender terms, fees, payment timing and interest method.</p>'}
+function debtView(){const {rows,total,monthly,unknown,known}=debtOverview();return '<h2>💳 My Debt</h2><div class="grid">'+tile('Known remaining balances',known?money(total):'Not entered')+tile('Estimated monthly payments',money(monthly))+'</div><p>Totals include balances you’ve entered for loans and lease-to-own bills. A regular bill amount isn’t your payoff balance.</p>'+(unknown?'<p>'+unknown+(unknown===1?' debt is':' debts are')+' missing a balance and not included in the total.</p>':'')+'<button data-moneysection="Bills">＋ Add or edit a financed bill</button>'+rows.map(x=>{let b=x.b,icon=typeof defaultIcon==='function'?defaultIcon(b):'💳';let date='Not available';if(Number.isFinite(x.extra)&&x.freq){let d=new Date(b.date+'T12:00:00');d.setDate(d.getDate()+Math.round(Math.max(0,x.extra-1)*365.25/x.freq));if(Number.isFinite(+d))date=d.toLocaleDateString('en-US',{month:'short',year:'numeric'})}return '<div class="item"><h3>'+esc(icon)+' '+esc(b.name)+'</h3><div class="grid">'+tile('Remaining balance',Number.isFinite(x.bal)?money(x.bal):'Not entered')+tile('Monthly equivalent',x.monthly==null?'Not available':money(x.monthly))+tile('Estimated payoff',date)+tile('Monthly money freed at payoff',x.monthly==null?'Not available':money(x.monthly))+'</div>'+(Number.isFinite(x.base)&&Number.isFinite(x.extra)?'<p>Extra principal scenario: '+x.extra+' payment periods vs '+x.base+' without extra.</p>':'')+(x.l?loanContactsSummary(b)+loanCard(b)+regularLoanEstimate(b):'')+(b.leaseSnapshot?billLeaseSnapshotView(b):'')+'<button type="button" data-open-debt-bill="'+x.index+'">Edit this debt’s bill</button></div>'}).join('')+(rows.length?'':'<p>No financed bills yet. Add a bill and enter its payoff balance or loan details.</p>')+'<p>Fixed-rate projections only; actual payoff depends on lender terms, fees, payment timing and interest method.</p>'}
 function billSummary(){
   let due=0, planned=0, recorded=0, remaining=0;
   for(const bill of activePlannerItems(s.bills)){
