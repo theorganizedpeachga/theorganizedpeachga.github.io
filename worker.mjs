@@ -8,7 +8,7 @@ export default {async fetch(r,e){
   const secret=e.PILOT_CODE||'';
   if(secret.length<32||!matches(r.headers.get('Authorization')||'','Bearer '+secret))return json({error:'This is an invite-only test.'},401);
   if(r.method!=='GET'&&r.headers.get('Origin')!==new URL(r.url).origin)return json({error:'Same-origin requests only.'},403);
-  if(!e.GOOGLE_ROUTES_KEY||!e.VAPID_PUBLIC_KEY||!e.VAPID_PRIVATE_KEY||!e.VAPID_SUBJECT)return json({error:'Private pilot setup is incomplete.'},503);
+  if(!e.GOOGLE_ROUTES_KEY)return json({error:'Private pilot setup is incomplete.'},503);
   return e.WATCH.get(e.WATCH.idFromName('sample')).fetch(r);
 }};
 export class Watch {
@@ -27,14 +27,23 @@ export class Watch {
     if(!/^\d+(?:\.\d+)?s$/.test(s||'')||Number(s.slice(0,-1))>7200)throw Error('No route');
     return Number(s.slice(0,-1));
   }
+  async signingKeys(origin){
+    return this.store.transaction(async tx=>{
+      const saved=await tx.get('signing');
+      if(saved)return saved;
+      const v={...webPush.generateVAPIDKeys(),subject:origin};
+      await tx.put('signing',v);return v;
+    });
+  }
   async notify(subscription,body){
     if(!validPush(subscription))return false;
-    const d=webPush.generateRequestDetails(subscription,JSON.stringify({body}),{TTL:240,urgency:'high',vapidDetails:{subject:this.env.VAPID_SUBJECT,publicKey:this.env.VAPID_PUBLIC_KEY,privateKey:this.env.VAPID_PRIVATE_KEY}});
+    const vapidDetails=await this.store.get('signing');if(!vapidDetails)return false;
+    const d=webPush.generateRequestDetails(subscription,JSON.stringify({body}),{TTL:240,urgency:'high',vapidDetails});
     return (await fetch(d.endpoint,{method:'POST',body:d.body,headers:d.headers,redirect:'error',signal:AbortSignal.timeout(9000)})).ok;
   }
   async fetch(r){
     const action=path(r),now=Date.now();
-    if(r.method==='GET'&&action==='/api/config')return json({publicKey:this.env.VAPID_PUBLIC_KEY,route});
+    if(r.method==='GET'&&action==='/api/config'){const key=await this.signingKeys(new URL(r.url).origin);return json({publicKey:key.publicKey,route});}
     if(r.method==='GET'&&action==='/api/state'){
       const x=await this.store.get('watch');
       return json({watch:x&&!x.starting?{arrival:x.arrival,leave:x.leave,checked:x.checked,error:!!x.error}:null});
