@@ -597,17 +597,68 @@ document.addEventListener('click',event=>{
   const button=event.target.closest('[data-route-stop-name]');
   if(button)saveDatedRouteStop(button);
 });
-function showDayRoute(fields){
+function pharmacyRouteCommand(command,anchor){
+  const text=command.replace(/^peach[\s,:]+/i,'').replace(/[.!?]+$/,'').trim();
+  const pickup=text.match(/^(?:i need to )?stop by (.+?) to pick up (?:my )?(?:meds|medication|prescriptions?)$/i);
+  if(pickup)return {name:'Pick up meds · '+pickup[1],person:pickup[1],date:anchor,location:pickup[1]};
+  const reminder=text.match(/^remind me (?:that )?(?:i need )?to pick up (?:my )?(?:meds|medication|prescriptions?) on (?:the )?(\d{1,2})(?:st|nd|rd|th)?$/i);
+  return reminder?{name:'Pick up meds',date:nextRouteDate(Number(reminder[1]),anchor),reminder:true}:null;
+}
+function pharmacyReminderChoices(output,request){
+  output.innerHTML='<p><strong>Medication pickup · '+pretty(request.date)+'</strong></p>'+
+    '<button type="button" data-pharmacy-action="reminder">Save pickup reminder</button> '+
+    '<button type="button" data-pharmacy-action="route">Add pickup to route</button> '+
+    '<button type="button" data-pharmacy-action="delivery">Remind me to arrange delivery</button>'+
+    '<p role="status" data-pharmacy-status></p>';
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-pharmacy-action]');
+  if(!button)return;
+  const details=button.closest('details');
+  const form=details.querySelector('form[data-action="day-route"]');
+  const fields=Object.fromEntries(new FormData(form));
+  const request=pharmacyRouteCommand(fields.stopCommand.trim(),fields.date);
+  const status=details.querySelector('[data-pharmacy-status]');
+  if(!request?.reminder||!request.date){
+    status.textContent='Show the route stops again to review your updated request.';
+    return;
+  }
+  if(button.dataset.pharmacyAction==='route'){
+    if(!fields.stopAddress.trim()){
+      status.textContent='Enter the pharmacy name or address in Extra stop address first.';
+      form.elements.stopAddress.focus();
+      return;
+    }
+    showDayRoute(fields,true);
+    return;
+  }
+  const name=button.dataset.pharmacyAction==='delivery'?'Arrange medication delivery':request.name;
+  if(s.care.some(item=>item.name===name&&item.date===request.date)){
+    status.textContent='That reminder is already in Care.';
+    return;
+  }
+  const care=[...s.care,{name,date:request.date,person:'',done:false}];
+  try{localStorage.setItem('peach-web-test',JSON.stringify({...s,care}));}
+  catch{status.textContent='Peach could not save the reminder. Try again.';return;}
+  s.care=care;
+  status.textContent='Saved in Care for '+pretty(request.date)+'.';
+});
+function showDayRoute(fields,includePickup=false){
   const output=$('day-route-results');
   const command=fields.stopCommand.trim();
-  const dated=datedRouteStop(command,fields.date);
-  if(dated&&(!dated.date||!dated.person)){
+  const pharmacy=pharmacyRouteCommand(command,fields.date);
+  const dated=pharmacy||datedRouteStop(command,fields.date);
+  if(dated&&(!dated.date||(!dated.reminder&&!dated.person))){
     output.textContent='Enter a valid day and the name of the stop.';
+    return;
+  }
+  if(pharmacy?.reminder&&!includePickup){
+    pharmacyReminderChoices(output,pharmacy);
     return;
   }
   const date=dated?.date||fields.date;
   const stops=dayRouteStops(date);
-  const extra=dated?(fields.stopAddress.trim()||knownStopAddress(dated)):routeStopCommand(command);
+  const extra=dated?(fields.stopAddress.trim()||dated.location||(!dated.reminder?knownStopAddress(dated):'')):routeStopCommand(command);
   if(dated){
     output.closest('details').querySelector('[name="date"]').value=date;
     if(!extra){
