@@ -620,7 +620,7 @@ function projectedQuarterlyBills(month){
   });
 }
 function calendarEntryTools(entry){
-  if(entry.kind==='Planned payment')return '<button type="button" data-moneysection="Bills">See planned payments in Bills</button>';
+  if(entry.kind==='Planned payment')return '<button type="button" data-open-payment-plans>See planned payments in Bills</button>';
   if(entry.billProjection)return s.bills[entry.bill]?.removed?'':'<button type="button" data-calbill="'+entry.bill+'">View recurring bill</button>';
   if(entry.seriesOriginalDate)return '<button type="button" data-calseries="'+esc(entry.seriesOriginalDate)+'">Go to original event to edit</button>';
   const source=entry.bill!==undefined?'bills':entry.source;
@@ -1203,6 +1203,11 @@ function datedPaymentPlansView(){
     rows.map(({item,index})=>'<p><strong>'+esc(pretty(item.date)+' · '+item.name+' · '+money(item.amount))+'</strong> <button type="button" data-remove-payment-plan="'+index+'">Remove plan</button></p>').join('')+'</details>';
 }
 document.addEventListener('click',event=>{
+  if(event.target.closest('[data-open-payment-plans]')){
+    page='Money';moneySection='Bills';render();
+    if($('dated-payment-plans')){$('dated-payment-plans').open=true;$('dated-payment-plans').scrollIntoView({block:'start'});}
+    return;
+  }
   const button=event.target.closest('[data-remove-payment-plan]');
   if(!button)return;
   const plan=s.datedPaymentPlans?.[Number(button.dataset.removePaymentPlan)];
