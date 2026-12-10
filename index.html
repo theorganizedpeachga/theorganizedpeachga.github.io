@@ -1707,6 +1707,21 @@ function rxPriceFieldsFromLabel(raw){
   const qty=text.match(/^\s*(?:qty\.?|quantity)\s*:?\s*(\d{1,5}(?:\.\d{1,2})?)(?:\s+(?:tablets?|capsules?|mL|grams?|g))?\s*$/im)?.[1]||'';
   return {name,strength,qty};
 }
+function rxCompareEnteredPrices(quotes){
+  const entries=Object.entries(quotes).flatMap(([label,raw])=>{
+    const value=String(raw??'').trim();
+    return /^(?:\d{1,7}(?:\.\d{1,2})?|\.\d{1,2})$/.test(value)?[{label,cents:Math.round(Number(value)*100)}]:[];
+  }).sort((a,b)=>a.cents-b.cents);
+  if(entries.length<2)return '';
+  const lowest=entries.filter(option=>option.cents===entries[0].cents);
+  return (lowest.length>1?'Lowest entered price (tie): ':'Lowest entered price: ')+lowest.map(x=>x.label).join(' and ')+' at '+money(entries[0].cents/100)+'.';
+}
+document.addEventListener('input',event=>{
+  if(!event.target.matches('[data-rx-quote]'))return;
+  const box=event.target.closest('[data-rx-prices]');
+  const quotes=Object.fromEntries([...box.querySelectorAll('[data-rx-quote]')].map(field=>[field.dataset.rxQuote,field.value]));
+  box.querySelector('[data-rx-quote-result]').textContent=rxCompareEnteredPrices(quotes);
+});
 function medicationPriceView(item){
   return '<details class="item" data-rx-prices '+(item.id===medicationPriceOpenId?'open':'')+'><summary>Compare pharmacy prices</summary>'+
     '<p>Check the exact medication, form, strength and quantity against the label. Use your ZIP code to compare nearby pharmacies.</p>'+
@@ -1719,7 +1734,12 @@ function medicationPriceView(item){
     '<p><button type="button" data-rx-copy>Copy medication name</button></p>'+
     '<p role="status" data-rx-price-status></p>'+
     '<p><a href="https://www.goodrx.com/search" target="_blank" rel="noopener noreferrer">Open GoodRx</a> · <a href="https://www.singlecare.com/drug-price-look-up-tool" target="_blank" rel="noopener noreferrer">Open SingleCare</a></p>'+
-    '<p class="muted">Peach does not send these fields or the label to either site. Enter only the confirmed search details there. The prices they show are not your insurance copay. Check your plan or ask the pharmacy to compare.</p></details>';
+    '<p class="muted">Peach does not send these fields or the label to either site. Enter only the confirmed search details there. The prices they show are not your insurance copay.</p>'+
+    '<details><summary>Compare prices you found</summary><p>Enter what you’d actually pay for the same prescription and quantity. Leave any unknown price blank. These amounts aren’t saved.</p>'+
+    '<label>Insurance copay (optional)<input type="number" inputmode="decimal" min="0" step=".01" data-rx-quote="Insurance copay"></label>'+
+    '<label>Discount-card price<input type="number" inputmode="decimal" min="0" step=".01" data-rx-quote="Discount card"></label>'+
+    '<label>Cash price without a discount<input type="number" inputmode="decimal" min="0" step=".01" data-rx-quote="Cash"></label>'+
+    '<p role="status" data-rx-quote-result></p></details></details>';
 }
 document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-rx-read],[data-rx-copy]');
