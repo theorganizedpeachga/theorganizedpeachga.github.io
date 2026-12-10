@@ -9,7 +9,7 @@
 .chore-room-items{display:grid;gap:.45rem}.chore-room-items>article{margin:0;padding:.65rem;background:#fffffff0;border-radius:9px;overflow-wrap:anywhere}
 .chore-room-items>article>label,.chore-room-items .meal-cook-row>label{display:flex;gap:.55rem;align-items:flex-start}.chore-room-items input[type="checkbox"]{flex:none;margin-top:.22rem}
 .chore-photo-tools>summary{padding:.5rem 0;font-weight:675;color:#63384f}
-</style><style>.event-memories{margin:.65rem 0;padding:.65rem;background:#fffafb;border:1px solid #dbc3d2;border-radius:12px}.event-memories>summary{font-weight:700;color:#58374b}.event-memory-items{display:grid;gap:.5rem;margin:.6rem 0}.event-memory-items>div{border-radius:9px;background:white;padding:.55rem;overflow-wrap:anywhere}.event-memory-file{display:block;max-width:100%;max-height:360px;object-fit:contain;border-radius:8px;margin:.5rem 0}.event-memories button{min-height:42px}.event-memory-actions{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}</style><script>
+</style><style>.event-memories{margin:.65rem 0;padding:.65rem;background:#fffafb;border:1px solid #dbc3d2;border-radius:12px}.event-memories>summary{font-weight:700;color:#58374b}.event-memory-items{display:grid;gap:.5rem;margin:.6rem 0}.event-memory-items>div{border-radius:9px;background:white;padding:.55rem;overflow-wrap:anywhere}.event-memory-file{display:block;max-width:100%;max-height:360px;object-fit:contain;border-radius:8px;margin:.5rem 0}.event-memories button{min-height:42px}.event-memory-actions{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}</style><style>.vehicle-heading{display:flex;gap:.7rem;align-items:center}.vehicle-thumb{width:65px;height:65px;border-radius:12px;object-fit:cover;background:#f7ddea}.vehicle-thumb[hidden]{display:none}.vehicle-document{display:block;max-width:100%;max-height:380px;object-fit:contain;border-radius:9px}</style><script>
 const initial={income:3000,bills:[{name:'Electricity',amount:334,date:'2026-12-11',plan:200,payments:[]},{name:'Water',amount:160,date:'2026-12-15',plan:160,payments:[]}],events:[],chores:[],meals:[],lists:[],care:[],goals:[]};let s;try{s=JSON.parse(localStorage.getItem('peach-web-test'))||structuredClone(initial)}catch{s=structuredClone(initial)}let editing=false,selected=null,drag=null;let page='Home',warning='';const $=x=>document.getElementById(x),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),money=x=>Number(x).toLocaleString('en-US',{style:'currency',currency:'USD'}),paid=b=>b.payments.reduce((a,p)=>a+p.amount,0),total=()=>activePlannerItems(s.bills).reduce((a,b)=>a+b.amount,0),payments=()=>activePlannerItems(s.bills).reduce((a,b)=>a+paid(b),0),tile=(n,v)=>'<div class="tile">'+esc(n)+'<strong>'+esc(v)+'</strong></div>',field=(n,p,t='text')=>'<label>'+p+'<br><input required name="'+n+'" type="'+t+'" '+(t==='number'?'min="0" step=".01"':'')+'></label>',form=(a,f,l)=>'<form data-action="'+a+'">'+f+'<button>'+l+'</button></form>';function save(){try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{warning='Storage unavailable. Changes may be lost.'}render()}
 const plannerCollections={bills:'Bill',events:'Calendar entry',care:'Care item',lists:'List item',chores:'Chore',meals:'Meal'};
 const activePlannerItems=items=>items.filter(item=>!item.removed&&!item.rotationSuperseded);
@@ -496,9 +496,141 @@ function updateCalendarEntry(source,index,fields){
   calMonth=calDay.slice(0,7);
   save();
 }
-const calendarFilterLabels={events:'Events & appointments',bills:'Bills',care:'Care & refills',meals:'Meals',chores:'Chores'};
+let vehicleLogOpen=false;
+const savedVehicles=()=>Array.isArray(s.vehicles)?s.vehicles:[];
+const vehicleServices=()=>Array.isArray(s.vehicleServices)?s.vehicleServices:[];
+const serviceTypes=['Oil change','Tire replacement','Tire rotation','Brakes','Battery','Inspection','Other service'];
+const vehiclePhotoFields=[['carPhoto','Vehicle photo'],['insurancePhoto','Insurance card photo']];
+function vehicleFields(v={}){
+  return '<label>Vehicle name<input name="label" required maxlength="100" value="'+esc(v.label||'')+'" placeholder="Example: Blue SUV"></label>'+
+    '<label>VIN (optional)<input name="vin" maxlength="25" autocapitalize="characters" value="'+esc(v.vin||'')+'"></label>'+
+    vehiclePhotoFields.map(([name,label])=>'<label>'+label+'<input name="'+name+'" type="file" accept="image/*"></label>'+
+      (v[name]?'<label><input type="checkbox" name="remove-'+name+'"> Remove '+label.toLowerCase()+'</label>':'')).join('')+
+    '<small>Photos and VIN stay in this browser and aren’t included in calendar reminders.</small>';
+}
+function vehicleMileage(value){
+  if(value===null||value===undefined||value==='')return null;
+  const n=Number(value);return Number.isInteger(n)&&n>=0&&n<=9999999?n:NaN;
+}
+function vehicleServiceFields(x={}){
+  const inp=(name,label,type)=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(x[name]??'')+'" '+(type==='number'?'min="0" max="9999999" step="1" inputmode="numeric"':'')+'></label>';
+  return '<label>Service<select name="kind">'+serviceTypes.map(t=>'<option '+(t===(x.kind||'Oil change')?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>'+
+    assignmentPersonField(x.person,'Who is handling it? (optional)')+
+    inp('serviceDate','Service date','date')+inp('miles','Odometer miles at service','number')+
+    inp('nextDate','Next service reminder date','date')+inp('nextMiles','Next service mileage','number')+
+    '<label>Notes (optional)<textarea name="notes" rows="2" maxlength="350">'+esc(x.notes||'')+'</textarea></label>'+
+    '<small>Reminder dates show on Peach’s calendar. Mileage is a reference; Peach doesn’t read the odometer.</small>';
+}
+function vehicleDate(value){
+  if(!value)return true;
+  const d=new Date(value+'T12:00:00');return /^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(+d)&&dateKey(d)===value;
+}
+async function saveVehicleProfile(id,fields){
+  const label=String(fields.label||'').trim().slice(0,100),vin=String(fields.vin||'').trim().toUpperCase();
+  if(!label||(vin&&!/^[A-Z0-9]{5,25}$/.test(vin)))return alert('Enter a vehicle name and, if provided, a VIN using letters and numbers.');
+  const prior=savedVehicles().find(x=>x.id===id);
+  if(id&&!prior)return;
+  const item={...prior,id:prior?.id||crypto.randomUUID(),label,vin},written=[],oldIds=[];
+  try{
+    for(const [key] of vehiclePhotoFields){
+      const file=fields[key],old=prior?.[key];
+      if(file?.size){
+        const mime=eventMediaType(file);
+        if(!mime.startsWith('image/')||file.size>20000000)throw Error('Choose a supported photo up to 20 MB.');
+        const id='vehicle-'+crypto.randomUUID();
+        await choreVideoStorage('put',id,file.type===mime?file:new Blob([file],{type:mime}));
+        item[key]={id,mime,name:String(file.name||'Vehicle photo').slice(0,120)};written.push(id);
+        if(old?.id)oldIds.push(old.id);
+      }else if(fields['remove-'+key]){delete item[key];if(old?.id)oldIds.push(old.id);}
+    }
+    const current=savedVehicles();
+    if(id&&current.find(x=>x.id===id)!==prior)throw Error('This vehicle changed during the upload. Try again.');
+    const vehicles=prior?current.map(x=>x.id===id?item:x):[...current,item];
+    localStorage.setItem('peach-web-test',JSON.stringify({...s,vehicles}));s.vehicles=vehicles;
+    await Promise.allSettled(oldIds.map(id=>choreVideoStorage('delete',id)));vehicleLogOpen=true;render();
+  }catch(error){
+    await Promise.allSettled(written.map(id=>choreVideoStorage('delete',id)));
+    alert(error instanceof Error?error.message:'Could not save the vehicle on this device.');
+  }
+}
+function saveVehicleService(vehicleId,recordId,f){
+  if(!savedVehicles().some(v=>v.id===vehicleId)||!serviceTypes.includes(f.kind))return;
+  const old=vehicleServices().find(x=>x.id===recordId&&x.vehicleId===vehicleId);
+  if(recordId&&!old)return;
+  const serviceDate=f.serviceDate||'',nextDate=f.nextDate||'',miles=vehicleMileage(f.miles),nextMiles=vehicleMileage(f.nextMiles);
+  if(!vehicleDate(serviceDate)||!vehicleDate(nextDate)||Number.isNaN(miles)||Number.isNaN(nextMiles)||
+    (!serviceDate&&!nextDate&&nextMiles===null)||(miles!==null&&!serviceDate)||
+    (nextDate&&serviceDate&&nextDate<serviceDate)||(nextMiles!==null&&miles!==null&&nextMiles<miles))
+    return alert('Use valid dates and mileage. Enter a service date for past mileage and set the next service on or after it.');
+  const record={id:old?.id||crypto.randomUUID(),vehicleId,kind:f.kind,person:String(f.person||'').trim(),
+    serviceDate,nextDate,miles,nextMiles,notes:String(f.notes||'').trim().slice(0,350)};
+  s.vehicleServices=old?vehicleServices().map(x=>x.id===old.id?record:x):[...vehicleServices(),record];vehicleLogOpen=true;save();
+}
+function vehicleCalendarEntries(month){
+  const vehicles=new Map(savedVehicles().map(v=>[v.id,v]));
+  return vehicleServices().filter(r=>vehicleDate(r.nextDate)&&r.nextDate?.startsWith(month+'-')&&vehicles.has(r.vehicleId))
+    .map(r=>({kind:'Vehicle service',name:r.kind+' · '+vehicles.get(r.vehicleId).label,person:r.person,date:r.nextDate,color:'#e0edf9',vehicleId:r.vehicleId}));
+}
+function vehicleMaintenanceView(){
+  return '<details class="item" id="vehicle-log" '+(vehicleLogOpen?'open':'')+'><summary>🚗 Vehicle maintenance</summary>'+
+    '<p class="muted">Photos, VIN, insurance, and service history by vehicle. Only dated reminders appear on Calendar.</p>'+
+    '<details><summary>＋ Add vehicle</summary>'+form('vehicle-profile',vehicleFields(),'Save vehicle')+'</details>'+
+    (savedVehicles().length?'':'<p>No vehicles saved yet.</p>')+
+    savedVehicles().map(v=>'<article class="item" id="vehicle-'+esc(v.id)+'"><div class="vehicle-heading">'+
+      (v.carPhoto?'<img class="vehicle-thumb" alt="'+esc(v.label)+' photo" data-vehicle-thumb="'+esc(v.carPhoto.id)+'" hidden>':'')+
+      '<h3>'+esc(v.label)+'</h3></div><details><summary>Vehicle details &amp; insurance</summary>'+
+      (v.vin?'<p><strong>VIN:</strong> '+esc(v.vin)+'</p>':'')+
+      (v.insurancePhoto?'<button type="button" data-vehicle-doc="'+esc(v.insurancePhoto.id)+'">View insurance card</button><div></div>':'<p>No insurance card saved.</p>')+
+      form('vehicle-profile:'+v.id,vehicleFields(v),'Save vehicle')+'</details>'+
+      '<details><summary>＋ Log service or set reminder</summary>'+form('vehicle-service:'+v.id,vehicleServiceFields(),'Save service')+'</details>'+
+      '<h4>Service history &amp; reminders</h4>'+vehicleServices().filter(r=>r.vehicleId===v.id)
+        .sort((a,b)=>(b.serviceDate||b.nextDate||'').localeCompare(a.serviceDate||a.nextDate||'')).map(r=>{
+          const meta=[r.serviceDate?'Serviced '+pretty(r.serviceDate):'Planning only',r.miles==null?'':Number(r.miles).toLocaleString('en-US')+' mi at service',
+            r.nextDate?'Next '+pretty(r.nextDate):'',r.nextMiles==null?'':'Due at '+Number(r.nextMiles).toLocaleString('en-US')+' mi',r.person||''].filter(Boolean);
+          return '<article class="item"><strong>'+esc(r.kind)+'</strong><p>'+esc(meta.join(' · '))+'</p>'+
+            (r.notes?'<p class="visit-note">'+esc(r.notes)+'</p>':'')+'<details><summary>Edit service entry</summary>'+
+            form('vehicle-service:'+v.id+':'+r.id,vehicleServiceFields(r),'Save service')+
+            '<button type="button" data-remove-vehicle-service="'+esc(r.id)+'">Remove service entry</button></details></article>';
+        }).join('')+'</article>').join('')+'</details>';
+}
+async function showVehicleThumbs(panel){
+  for(const img of panel?.querySelectorAll?.('[data-vehicle-thumb]')||[]){
+    if(img.dataset.loaded)continue;img.dataset.loaded='yes';
+    try{
+      const blob=await choreVideoStorage('get',img.dataset.vehicleThumb);if(!blob||!img.isConnected)continue;
+      const url=URL.createObjectURL(blob);choreVideoLinks.add(url);img.addEventListener('error',()=>{img.hidden=true;},{once:true});img.src=url;img.hidden=false;
+    }catch{}
+  }
+}
+document.addEventListener('toggle',event=>{
+  if(event.target.id!=='vehicle-log')return;vehicleLogOpen=event.target.open;
+  if(vehicleLogOpen)showVehicleThumbs(event.target);
+},true);
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-open-vehicle],[data-vehicle-doc],[data-remove-vehicle-service]');if(!button)return;
+  if(button.dataset.openVehicle){
+    const panel=$('vehicle-log');if(panel){panel.open=true;vehicleLogOpen=true;showVehicleThumbs(panel);}
+    $('vehicle-'+button.dataset.openVehicle)?.scrollIntoView({block:'start'});return;
+  }
+  if(button.dataset.removeVehicleService){
+    if(!confirm('Remove this service entry and its calendar reminder?'))return;
+    s.vehicleServices=vehicleServices().filter(x=>x.id!==button.dataset.removeVehicleService);vehicleLogOpen=true;save();return;
+  }
+  button.disabled=true;
+  try{
+    const file=await choreVideoStorage('get',button.dataset.vehicleDoc);
+    if(!button.isConnected)return;
+    if(!file){button.textContent='Insurance picture not available on this device';return;}
+    const url=URL.createObjectURL(file);choreVideoLinks.add(url);
+    const img=document.createElement('img'),link=document.createElement('a');img.className='vehicle-document';img.alt='Insurance card';img.src=url;
+    link.href=url;link.download='insurance-card';link.textContent='Save a copy';
+    img.addEventListener('error',()=>{img.remove();button.textContent='Preview unavailable. Use Save a copy.';},{once:true});
+    button.nextElementSibling.replaceChildren(img,link);
+  }catch{if(!button.isConnected)return;button.disabled=false;button.textContent='Try opening the insurance card again';}
+});
+const calendarFilterLabels={vehicle:'Vehicle maintenance',events:'Events & appointments',bills:'Bills',care:'Care & refills',meals:'Meals',chores:'Chores'};
 const calendarCategory=entry=>entry.bill!==undefined?'bills':entry.source||
-  ({Meal:'meals',Chore:'chores'})[entry.kind];
+  ({Meal:'meals',Chore:'chores','Vehicle service':'vehicle'})[entry.kind];
 function calendarFilters(){
   return '<fieldset class="calendar-filters"><legend>Show on Calendar</legend>'+
     Object.entries(calendarFilterLabels).map(([key,label])=>
@@ -513,7 +645,7 @@ document.addEventListener('change',event=>{
   save();
   document.querySelector('[data-calendar-filter="'+key+'"]')?.focus({preventScroll:true});
 });
-function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=[...indexedPlannerItems(s.events).map(({item,index})=>({...item,kind:item.category||'Event',source:'events',index})),...s.bills.flatMap((b,i)=>{if(b.removed)return [];let a=[{name:b.name+' · '+money(paid(b)>=b.amount?b.amount:b.amount-paid(b)),date:b.date,kind:'Bill',bill:i,done:paid(b)>=b.amount,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&paid(b)<b.amount){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).map(({item,index})=>({...item,kind:'Care',source:'care',index})),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])].filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false);let colors={Bill:'#f6b3a0',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarFilters()+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key);h+='<button class="calcell '+(key===calDay?'chosen':'')+'" data-calday="'+key+'"><strong>'+n+'</strong><span>'+items.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+'">'+esc(x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(items.length>3?'<small>+'+(items.length-3)+'</small>':'')+'</span></button>'}h+='</div><h3>'+pretty(calDay)+'</h3>'+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry" style="background:'+(x.color||colors[x.kind]||colors.Event)+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time):'')+'</small><strong>'+esc(x.name)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+'<button data-page="Care">Open medication schedules</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Time (optional)<input type="time" name="time"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+householdPersonField(),'Add to calendar')+'</details>';return h}
+function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=[...indexedPlannerItems(s.events).map(({item,index})=>({...item,kind:item.category||'Event',source:'events',index})),...vehicleCalendarEntries(calMonth),...s.bills.flatMap((b,i)=>{if(b.removed)return [];let a=[{name:b.name+' · '+money(paid(b)>=b.amount?b.amount:b.amount-paid(b)),date:b.date,kind:'Bill',bill:i,done:paid(b)>=b.amount,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&paid(b)<b.amount){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).map(({item,index})=>({...item,kind:'Care',source:'care',index})),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])].filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false);let colors={Bill:'#f6b3a0',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarFilters()+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key);h+='<button class="calcell '+(key===calDay?'chosen':'')+'" data-calday="'+key+'"><strong>'+n+'</strong><span>'+items.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+'">'+esc(x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(items.length>3?'<small>+'+(items.length-3)+'</small>':'')+'</span></button>'}h+='</div><h3>'+pretty(calDay)+'</h3>'+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry" style="background:'+(x.color||colors[x.kind]||colors.Event)+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time):'')+'</small><strong>'+esc(x.name)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+'<button data-page="Care">Open medication schedules</button>':'')+(x.vehicleId?'<button type="button" data-open-vehicle="'+esc(x.vehicleId)+'">Open vehicle history</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Time (optional)<input type="time" name="time"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+householdPersonField(),'Add to calendar')+'</details>'+vehicleMaintenanceView();return h}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-calday],[data-calstep],[data-calbill]');if(!b)return;if(b.dataset.calday){calDay=b.dataset.calday;render()}else if(b.dataset.calstep){let d=new Date(calMonth+'-01T12:00:00');d.setMonth(d.getMonth()+Number(b.dataset.calstep));calMonth=dateKey(d).slice(0,7);calDay=calMonth+'-01';render()}else{page='Money';moneySection='Bills';openBill=Number(b.dataset.calbill);render();document.getElementById('billpanel'+openBill)?.scrollIntoView({block:'center'})}});
 let selectedCheck=0;
 let weekOffset=0;
@@ -1449,6 +1581,21 @@ function householdNameChoices(){
 function householdPersonField(person='',label='Assigned to (optional)'){
   return '<label>'+label+'<input name="person" list="family-names" maxlength="160" value="'+esc(person)+'"></label>';
 }
+function assignmentPersonChoices(extra=''){
+  const people=new Map();
+  for(const name of [...householdMembers(),...s.chores.map(x=>x.person),...s.meals.map(x=>x.person),extra]){
+    const value=String(name||'').trim();
+    if(value&&!people.has(householdNameKey(value)))people.set(householdNameKey(value),value);
+  }
+  return [...people.values()];
+}
+function assignmentPersonField(person='',label='Assigned to (optional)',required=false,id=''){
+  const choices=assignmentPersonChoices(person);
+  return '<label>'+esc(label)+'<select name="person" '+(id?'id="'+esc(id)+'" ':'')+(required?'required':'')+'>'+
+    '<option value="">'+(required?'Choose a family member':'Not assigned')+'</option>'+
+    choices.map(name=>'<option value="'+esc(name)+'" '+(householdNameKey(name)===householdNameKey(person||'')?'selected':'')+'>'+esc(name)+'</option>').join('')+
+    '</select></label>'+(choices.length?'':'<small>Add names under Home → Family members first.</small>');
+}
 function householdNameKey(value){
   return value.trim().toLowerCase();
 }
@@ -1671,12 +1818,12 @@ function choreActivityView(everyone=false){
 }
 function choreFields(item={}){
   return '<label>Chore<input name="name" maxlength="160" required value="'+esc(item.name||'')+'"></label>'+
-    householdPersonField(item.person)+(item.roomChoreId?'<p class="muted">Room: '+esc(item.room||'')+'</p>':'<label>Room (optional)<input name="room" list="chore-room-labels" maxlength="80" value="'+esc(item.room||'')+'" placeholder="Kitchen, Bathroom, Bedroom…"></label>')+'<label>Due date<input name="date" type="date" required value="'+esc(item.date||today())+'"></label>'+
+    assignmentPersonField(item.person)+(item.roomChoreId?'<p class="muted">Room: '+esc(item.room||'')+'</p>':'<label>Room (optional)<input name="room" list="chore-room-labels" maxlength="80" value="'+esc(item.room||'')+'" placeholder="Kitchen, Bathroom, Bedroom…"></label>')+'<label>Due date<input name="date" type="date" required value="'+esc(item.date||today())+'"></label>'+
     '<label>Time (optional)<input type="time" name="time" value="'+esc(item.time||'')+'"></label>'+
     choreEstimateField(item.estimateMinutes)+choreRewardField(item.rewardCents)+customChoreRewardField(item.rewardText);
 }
 const livingRoomChores=['Dust','Sweep','Mop','Vacuum','Clean baseboards','Clean window sills','Clean door','Clean windows'];
-let chorePickerDate='',chorePickerPerson='',chorePickerSelected=[];
+let chorePickerDate='',chorePickerPerson='';
 const kitchenChores=['Wash dishes','Wipe counters','Sweep','Mop','Take out trash'];
 const choreFrequencies=['Daily','Weekly','Monthly'];
 function rotationOccurrence(rule,date){
@@ -1901,9 +2048,19 @@ function choresInWeek(date){
   const {from,to}=choreWeek(date);
   return indexedPlannerItems(s.chores).filter(({item})=>item.date>=from&&item.date<=to);
 }
+function roomPickKey(person,date){return date+'|'+householdNameKey(person||'');}
+function roomPickDraft(person,date){
+  const draft=s.roomChoreDrafts?.[roomPickKey(person,date)];
+  return {checked:Array.isArray(draft?.checked)?draft.checked:[],first:draft?.first||{}};
+}
+function rememberRoomPick(person,date,checked,first){
+  if(!person||!date)return;
+  s.roomChoreDrafts??={};
+  s.roomChoreDrafts[roomPickKey(person,date)]={checked:[...new Set(checked)],first};
+}
 function roomChoreChecklist(){
-  const date=chorePickerDate||today();
-  const {from,to}=choreWeek(date);
+  const date=chorePickerDate||today(),person=chorePickerPerson||s.lastRoomChorePerson||'';
+  const {from,to}=choreWeek(date),draft=roomPickDraft(person,date);
   const assigned=new Map();
   for(const {item} of choresInWeek(date)){
     if(!item.roomChoreId)continue;
@@ -1916,19 +2073,26 @@ function roomChoreChecklist(){
     if(!groups.has(key))groups.set(key,{room:choice.room,choices:[]});
     groups.get(key).choices.push(choice);
   }
-  const checklist=[...groups.values()].map(({room,choices})=>'<fieldset class="room-checklist"><legend>'+esc(room)+'</legend>'+
-    choices.map(choice=>{
-      const chores=assigned.get(choice.id);
-      const checked=chores||chorePickerSelected.includes(choice.id);
-      return '<label><input type="checkbox" name="choices" value="'+esc(choice.id)+'" '+(checked?'checked ':'')+
-        (chores?'disabled ':'')+'> <span>'+esc([choice.name,choreEstimateLabel(choice.estimateMinutes)].filter(Boolean).join(' · '))+
-        (chores?chores.map(chore=>'<small>'+esc((chore.person||'Unassigned')+' · '+pretty(chore.date)+(chore.done?' · Done':''))+'</small>').join(''):'')+'</span></label>';
-    }).join('')+'</fieldset>').join('');
+  const checklist=[...groups].map(([key,{room,choices}],roomIndex)=>{
+    const available=choices.filter(c=>!assigned.has(c.id));
+    const first=available.some(c=>c.id===draft.first[key])?draft.first[key]:'';
+    return '<fieldset class="room-checklist"><legend>'+esc(room)+'</legend>'+
+      (available.length?'<label>First in '+esc(room)+' <select id="room-first-'+roomIndex+'" data-room-first="'+esc(key)+'" '+(!person?'disabled':'')+'>'+
+        '<option value="">No preference</option>'+available.map(c=>'<option value="'+esc(c.id)+'" '+(c.id===first?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></label>':'')+
+      choices.map(choice=>{
+        const chores=assigned.get(choice.id);
+        const checked=chores||draft.checked.includes(choice.id)||choice.id===first;
+        return '<label><input type="checkbox" data-room-chore-pick name="choices" value="'+esc(choice.id)+'" '+(checked?'checked ':'')+
+          (chores||!person?'disabled ':'')+'> <span>'+esc([choice.name,choreEstimateLabel(choice.estimateMinutes)].filter(Boolean).join(' · '))+
+          (choice.id===first?'<small><strong>Picked first</strong></small>':'')+
+          (chores?chores.map(chore=>'<small>'+esc((chore.person||'Unassigned')+' · '+pretty(chore.date)+(chore.done?' · Done':''))+'</small>').join(''):'')+'</span></label>';
+      }).join('')+'</fieldset>';
+  }).join('');
   return '<section aria-labelledby="room-chore-heading"><h3 id="room-chore-heading">Weekly room checklist</h3>'+
+    '<p class="muted">Choose who’s planning, then pick what they want to do first in each room. Picks stay a draft until you assign them.</p>'+
     form('assign-room-chores','<label>Do these chores on<input id="room-chore-date" name="date" type="date" required value="'+esc(date)+'"></label>'+
       '<p class="muted">Week of '+pretty(from)+' – '+pretty(to)+'</p>'+
-      '<label>Who will do them?<input name="person" list="family-names" maxlength="100" required value="'+esc(chorePickerPerson)+'"></label>'+
-      checklist,'Add selected chores')+
+      assignmentPersonField(person,'Who will do them?',true,'room-chore-person')+checklist,'Assign selected chores')+
     '<details class="item"><summary>＋ Add a room or checklist chore</summary>'+
       form('add-room-chore','<label>Room<input name="room" list="chore-room-names" maxlength="100" required></label>'+
         '<datalist id="chore-room-names">'+[...groups.values()].map(group=>'<option value="'+esc(group.room)+'"></option>').join('')+'</datalist>'+
@@ -1938,20 +2102,22 @@ function assignRoomChores(fields,selected){
   const enteredName=fields.person.trim();
   if(!enteredName||!fields.date)return alert('Choose a person and a day for these chores.');
   const taken=new Set(choresInWeek(fields.date).map(({item})=>item.roomChoreId));
-  const choices=roomChoreChoices().filter(choice=>selected.includes(choice.id)&&!taken.has(choice.id));
+  const draft=roomPickDraft(enteredName,fields.date);
+  const preferred=new Set(Object.values(draft.first));
+  const choices=roomChoreChoices().filter(choice=>selected.includes(choice.id)&&!taken.has(choice.id))
+    .sort((a,b)=>Number(preferred.has(b.id))-Number(preferred.has(a.id)));
   if(!choices.length)return alert('Check at least one available chore.');
-  const person=householdMembers().find(name=>householdNameKey(name)===householdNameKey(enteredName))||enteredName;
+  const person=assignmentPersonChoices().find(name=>householdNameKey(name)===householdNameKey(enteredName))||enteredName;
   if(!householdMembers().includes(person))s.familyMembers=[...householdMembers(),person];
   for(const choice of choices){
     const item={name:choice.name,room:choice.room,roomChoreId:choice.id,person,date:fields.date,time:'',done:false,
-      rewardCents:choice.rewardCents||0,estimateMinutes:choice.estimateMinutes??null,estimateFromTemplate:true,
+      pickedFirst:preferred.has(choice.id),rewardCents:choice.rewardCents||0,estimateMinutes:choice.estimateMinutes??null,estimateFromTemplate:true,
       rewardText:choice.rewardText||'',rewardFromTemplate:true};
     s.chores.push(item);
     recordChoreActivity(item,'assigned');
   }
-  chorePickerDate=fields.date;
-  chorePickerPerson=person;
-  chorePickerSelected=[];
+  if(s.roomChoreDrafts)delete s.roomChoreDrafts[roomPickKey(person,fields.date)];
+  chorePickerDate=fields.date;chorePickerPerson=person;s.lastRoomChorePerson=person;
   save();
 }
 function addRoomChore(fields){
@@ -1998,10 +2164,31 @@ document.addEventListener('change',event=>{
   if(input.id==='room-chore-date'&&input.value){
     chorePickerDate=input.value;
     chorePickerPerson=input.form.elements.person.value;
-    chorePickerSelected=new FormData(input.form).getAll('choices');
+  }else if(input.id==='room-chore-person'){
+    chorePickerPerson=input.value;
+    s.lastRoomChorePerson=input.value;
+    save();
+    $(input.id)?.focus({preventScroll:true});
+    return;
+  }else if(input.matches('[data-room-first],[data-room-chore-pick]')){
+    const formEl=input.form,person=formEl.elements.person.value,date=formEl.elements.date.value;
+    if(!person||!date)return;
+    const draft=roomPickDraft(person,date),first={...draft.first};
+    const checked=new FormData(formEl).getAll('choices');
+    if(input.matches('[data-room-first]')){
+      const room=input.dataset.roomFirst;
+      if(input.value){first[room]=input.value;checked.push(input.value);}
+      else delete first[room];
+    }else if(!input.checked){
+      for(const [room,choice] of Object.entries(first))if(choice===input.value)delete first[room];
+    }
+    rememberRoomPick(person,date,checked,first);
+    save();
+    if(input.id)$(input.id)?.focus({preventScroll:true});
+    else [...document.querySelectorAll('[data-room-chore-pick]')].find(x=>x.value===input.value)?.focus({preventScroll:true});
+    return;
   }else if(input.id==='chore-chart-date'&&input.value){
     chorePickerDate=input.value;
-    chorePickerSelected=[];
   }else if(input.id==='chore-list-person'){
     s.choreSummaryPerson=input.value;
     save();
@@ -2014,7 +2201,7 @@ document.addEventListener('change',event=>{
     return;
   }else return;
   render();
-  $(input.id).focus({preventScroll:true});
+  $(input.id)?.focus({preventScroll:true});
 });
 const choreViewPeriods=['Daily','Weekly','Monthly'];
 function choreChartPeriod(){
@@ -2272,7 +2459,7 @@ function choreChartTask({item,index,kind}){
   if(kind==='meal')return cookingChoreCard(item,index,true);
   const detail=esc([pretty(item.date),choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
   return '<article><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
-    '> <span><strong>'+esc(item.name)+'</strong>'+(detail?' · '+detail:'')+'</span></label>'+
+    '> <span><strong>'+esc(item.name)+'</strong>'+(item.pickedFirst?' <small>· Pick first</small>':'')+(detail?' · '+detail:'')+'</span></label>'+
     choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+form('chore-chart:'+index,choreFields(item),'Save chore')+
     plannerRemoveButton('chores',index)+'</details></article>';
 }
@@ -2304,7 +2491,7 @@ function choreChart(){
           const open=room.rows.filter(row=>!row.item.done).length;
           return '<section class="chore-room-block" style="--ch-room-bg:'+bg+';--ch-room-line:'+line+'"><h4 class="chore-room-title">'+
             esc(room.label)+'<small>'+open+' left</small></h4><div class="chore-room-items">'+
-            room.rows.sort((a,b)=>Number(!!a.item.done)-Number(!!b.item.done)||(a.item.date||'9999').localeCompare(b.item.date||'9999'))
+            room.rows.sort((a,b)=>Number(!!a.item.done)-Number(!!b.item.done)||(a.item.date||'9999').localeCompare(b.item.date||'9999')||Number(!!b.item.pickedFirst)-Number(!!a.item.pickedFirst))
               .map(choreChartTask).join('')+'</div></section>';
         }).join('')+'</div></section>';
     }).join('')+
@@ -2342,7 +2529,7 @@ function mealFields(item={},editing=false){
   return (editing?'':mealRecipePicker())+'<label>Meal<input name="name" maxlength="160" required value="'+esc(item.name||'')+'"></label>'+
     '<label>Date<input name="date" type="date" required value="'+esc(item.date||mealViewDate||today())+'"></label>'+
     '<label>Meal time<select name="slot">'+mealSlots.map(slot=>'<option '+(slot===(item.slot||'Dinner')?'selected':'')+'>'+slot+'</option>').join('')+'</select></label>'+
-    householdPersonField(item.person,'Assigned cook (optional)')+
+    assignmentPersonField(item.person,'Assigned cook (optional)')+
     '<label><input type="checkbox" name="cookingChore" '+(item.cookingChore===false?'':'checked')+'> Show in Chores when a cook is assigned</label>'+
     '<label>Time (optional)<input type="time" name="time" value="'+esc(item.time||'')+'"></label>'+
     '<label>Ingredients, one per line<textarea name="ingredients" rows="3" maxlength="2000" placeholder="1 bag tortillas&#10;2 avocados">'+esc(item.ingredients||'')+'</textarea></label>'+
@@ -2623,6 +2810,7 @@ function peachBackupMediaRefs(data){
   for(const item of [...data.chores,...data.meals])if(item.completionVideo)refs.push({item,field:'completionVideo',id:item.completionVideo,mime:''});
   for(const entry of data.events)for(const m of entry.memories||[])refs.push({item:m,field:'id',id:m.id,mime:m.mime});
   for(const med of data.medicationPlans||[])if(med.photoFile)refs.push({item:med,field:'photoFile',id:med.photoFile,mime:med.photoMime});
+  for(const v of data.vehicles||[])for(const item of [v.carPhoto,v.insurancePhoto])if(item?.id)refs.push({item,field:'id',id:item.id,mime:item.mime});
   if(refs.some(r=>typeof r.id!=='string'||!/^(?:event-)?[a-z0-9-]{20,90}$/i.test(r.id)))throw Error('A media reference is invalid.');
   return refs;
 }
@@ -2631,6 +2819,7 @@ function peachBackupCheckState(data){
   if(!data||typeof data!=='object'||Array.isArray(data)||fields.some(key=>!Array.isArray(data[key])||
     data[key].some(x=>!x||typeof x!=='object'||Array.isArray(x))))throw Error('This file does not contain a valid Peach planner.');
   if(data.bills.some(x=>!Number.isFinite(x.amount)||!Array.isArray(x.payments)||x.payments.some(p=>!p||!Number.isFinite(p.amount))))throw Error('One or more bill records are invalid.');
+  for(const key of ['medicationPlans','vehicles','vehicleServices'])if(data[key]!==undefined&&(!Array.isArray(data[key])||data[key].some(x=>!x||typeof x!=='object'||Array.isArray(x))))throw Error('A planner collection is invalid.');
   if(data.events.some(x=>x.memories!==undefined&&(!Array.isArray(x.memories)||x.memories.some(m=>!m||typeof m.mime!=='string'||!Object.values(eventMediaMime).includes(m.mime)||typeof m.name!=='string'))))throw Error('One or more event attachments are invalid.');
   let nodes=0;
   function inspect(value,key='',depth=0){
@@ -2719,7 +2908,7 @@ async function restorePeachBackup(pending){
       let clear;
       try{clear=await crypto.subtle.decrypt(peachBackupProtection(pending.header,i+1),pending.key,encrypted);}
       catch{throw Error('A photo or video in the backup is damaged. Nothing was replaced.');}
-      const id=(m.id.startsWith('event-')?'event-':m.id.startsWith('med-')?'med-':'')+crypto.randomUUID();
+      const id=(m.id.startsWith('event-')?'event-':m.id.startsWith('med-')?'med-':m.id.startsWith('vehicle-')?'vehicle-':'')+crypto.randomUUID();
       await choreVideoStorage('put',id,new Blob([clear],{type:m.mime}));
       written.push(id);replacement.set(m.id,id);
     }
@@ -2785,8 +2974,8 @@ if(page==='Chores')h=choreChart()+(groceryNotice?'<p role="status">'+esc(grocery
 if(page==='Meals')h=mealPlanView()+(groceryNotice?'<p role="status">'+esc(groceryNotice)+'</p>':'');
 if(['Lists','Care'].includes(page)){let k=page.toLowerCase();h='<h2>'+({Chores:'Family chores',Meals:'Meal planner',Lists:'Shopping & to-do',Care:'Peach Care'})[page]+'</h2>'+s[k].map((x,i)=>x.removed||(k==='lists'&&(x.visit||x.grocery))?'':'<div class="item"><label><input type="checkbox" data-check="'+k+':'+i+'" '+(x.done?'checked':'')+'> '+esc(x.name)+'</label><p>'+esc(x.person||'')+' '+esc(x.date||'')+'</p>'+
     (x.refill?'<p>Estimated run-out date: '+pretty(x.refill.runsOut)+'</p>':'')+plannerRemoveButton(k,i)+'</div>').join('')+form(k,field('name',page==='Care'?'Care task or refill':page==='Meals'?'Meal':'Task')+householdPersonField(undefined,'Person')+field('date','Date','date'),'Add item')+(k==='lists'?choreWeekSummary(true)+choreGoalsView()+choreActivityView()+groceryListView()+dayRouteForm(today())+weeklyWorkLog()+visitTasksView():k==='care'?medicationToday()+refillPlanner()+medicationPlansView()+medicationExportView():'')}
-$('main').innerHTML=plannerUndoView()+h+plannerRemovedView()+(page==='Home'?householdMemberSettings()+settings()+navTabSettings()+peachBackupView():'')+householdNameChoices()+(warning?'<p>'+warning+'</p>':'');$('nav').innerHTML=navTabs().map(x=>'<button class="'+(page===x?'active':'')+'" data-page="'+x+'"><span style="pointer-events:none">'+navIcons[x]+'</span>'+x+'</button>').join('')}
-document.addEventListener('submit',async e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),[a,i,j]=e.target.dataset.action.split(':'),n=Number(f.amount);const billPayUrl=(a==='bill'||a==='billsettings')?safeBillPayUrl(f.billPayUrl):'';if(billPayUrl===null)return alert('Enter an official payment link starting with https://, or leave it blank.');if(a==='customize-chore-room'||a==='customize-chore-template'){saveChoreCustomization(a,f);return}if(a==='chore-goal'){saveChoreGoal(f);return}if(a==='chore-goal-contribution'){await saveChoreContribution(i,f);return}if(a==='chore-goal-attachment'){await saveGoalAttachment(i,j,f);return}if(a==='chore-goal-weekly'){saveChoreWeeklyPlan(i,f);return}if(a==='chore-proof'){await completeChoreProof(i,f,j||'chores');return}if(a==='chore-rotation'){saveChoreRotation(i,f);return}if(a==='assign-room-chores'){assignRoomChores(f,new FormData(e.target).getAll('choices'));return}if(a==='add-room-chore'){addRoomChore(f);return}if(a==='family-profile'){await saveFamilyProfile(f);return}if(a==='family-member'){saveHouseholdMember(f);return}if(['chore-chart','meal-plan','grocery-item'].includes(a)){saveHouseholdEntry(a,i,f);return}if(a==='medication-plan'){await saveMedicationPlan(i,f);return}if(a==='refill-plan'){saveRefill(f);return}if(a==='day-route'){showDayRoute(f);return}if(a==='work-log'){saveWorkLog(i,f);return}if(a==='visit'){saveVisit(i,f);return}if(a==='follow-up'){saveFollowUp(f);return}if(a==='calendar-edit'){updateCalendarEntry(i,j,f);return}if(a==='event-media'){await saveEventMemories(i,new FormData(e.target).getAll('memories'));return}if(a==='peach-export'||a==='peach-preview'){await peachBackupForm(a,f,e.target.querySelector('button'));return}if(a==='icon'||a==='attach'){let b=s.bills[i],target=a==='icon'?b:b.payments[j],old={...target};let file=a==='icon'?f.photo:f.receipt;if(file?.size){if(file.size>20000000||(!file.type.startsWith('image/')&&file.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!['image/jpeg','image/png','image/webp',...(a==='attach'?['application/pdf']:[])].includes(file.type))return alert('Choose a supported image or PDF');try{target[a==='icon'?'photo':'receipt']=await readReceipt(file)}catch{return alert('Could not read file')}}if(a==='icon'){target.emoji=f.custom.trim()||f.emoji;if(f.removephoto)delete target.photo}try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{for(let k of Object.keys(target))delete target[k];Object.assign(target,old);return alert('Storage full or unavailable. Not saved.')}openBill=a==='attach'?+i:null;render();alert(a==='icon'?'Icon saved':'Attachment saved');return}else if(a==='appearance'){s.textsize=f.textsize;s.graph=f.graph;s.animations=f.animations!=='off';s.showBillSetAsides=f.billsetaside!=='hide'}else if(a==='income')s.income=n;else if(a==='bill'){if(!Number.isFinite(n)||n<=0||!f.name.trim()||!f.date)return alert('Enter a bill name, positive amount and due date.');if(f.endDate&&f.endDate<f.date)return alert('Final payment date must be on or after the due date.');s.bills.push({uid:crypto.randomUUID(),name:f.name,amount:n,date:f.date,plan:0,payments:[],billPayUrl,repeat:f.repeat,endDate:f.endDate||'',remind:Number(f.remind),anchor:Number(f.date.slice(-2))});setPayoff(s.bills[s.bills.length-1],f.payoff);setLoan(s.bills[s.bills.length-1],f);moneySection='Bills'}else if(a==='checkadd'){if(!Number.isFinite(n)||n<0||!f.date)return;s.checks??=[];s.checks.push({name:f.name,date:f.date,frequency:f.frequency,expected:n,actual:null,allocations:{}});selectedCheck=s.checks.length-1}else if(a==='checkedit'){if(!Number.isFinite(n)||n<0||!f.date)return;let p=s.checks[selectedCheck];Object.assign(p,{name:f.name,date:f.date,frequency:f.frequency,expected:n});if(!p.generated&&p.series){for(let q of s.checks.filter(x=>x.generated&&x.series===p.series)){q.name=f.name;q.expected=n;q.frequency=f.frequency}}}else if(a==='essentialreserve'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].essentialReserve=n}else if(a==='schedule'){let obj=i==='bill'?s.bills.find(b=>b.uid===j):s.goals[Number(j)];if(!obj||!Number.isFinite(n)||n<0)return;if(f.endDate&&f.endDate<f.date)return alert('Last date must be on or after first date');obj.schedule={frequency:f.frequency,date:f.date,amount:n,source:f.source,endDate:f.endDate||''};if(i==='bill'){obj.endDate=f.endDate||'';if(f.payoff!==''&&Number.isFinite(Number(f.payoff))&&Number(f.payoff)>=0){obj.payoffGroup??=crypto.randomUUID();let group=obj.payoffGroup,baseline=s.bills.filter(x=>x.payoffGroup===group).reduce((a,x)=>a+x.payments.filter(p=>p.date>=today()).reduce((v,p)=>v+Number(p.amount),0),0);for(let b of s.bills.filter(x=>x.payoffGroup===group)){b.payoffAmount=Number(f.payoff);b.payoffSince=today();b.payoffBaseline=baseline}}}}else if(a==='checkbatch'){let p=s.checks[selectedCheck],alloc={...p.allocations},sav={...p.savings};for(let b of s.bills){let key='bill_'+b.uid;if(!(key in f))continue;let v=Number(f[key]),other=s.checks.reduce((a,x)=>a+(x===p?0:Number(x.allocations?.[b.uid]||0)),0);if(!Number.isFinite(v)||v<0||v+other>b.amount-paid(b)+.00001)return alert('Check planned amount for '+b.name);alloc[b.uid]=v}for(let j=0;j<s.goals.length;j++){let v=Number(f['saving_'+j]||0);if(!Number.isFinite(v)||v<0)return;sav[j]=v}p.allocations=alloc;p.savings=sav;for(let b of s.bills)if(b.uid&&('bill_'+b.uid in f))b.plan=s.checks.reduce((a,x)=>a+Number(x.allocations?.[b.uid]||0),0)}else if(a==='saveplan'){let p=s.checks[Number(f.check)];if(!p||!Number.isFinite(n)||n<0)return;p.savings??={};p.savings[i]=n}else if(a==='checkactual'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].actual=n}else if(a==='billallocate'||a==='checkallocate'){if(a==='billallocate')selectedCheck=Number(f.check);let b=s.bills.find(x=>x.uid===i),p=s.checks[selectedCheck];if(!b||!p||!Number.isFinite(n)||n<0)return;let other=s.checks.reduce((sum,x)=>sum+(x===p?0:Number(x.allocations?.[i]||0)),0);if(n+other>b.amount-paid(b)+.00001)return alert('Combined plans cannot exceed the remaining bill balance');p.allocations[i]=n;b.plan=n+other}else if(a==='billsettings'){let b=s.bills[i];if(f.endDate&&f.endDate<(f.date||b.date))return alert('Final payment date must be on or after the due date.');b.billPayUrl=billPayUrl;setPayoff(b,f.payoff);setLoan(b,f);b.endDate=f.endDate||'';if(b.schedule)b.schedule.endDate=b.endDate;b.repeat=f.repeat;b.remind=Number(f.remind);if(!b.nextCreated){b.date=f.date||b.date;b.anchor=Number(b.date.slice(-2));if(n>=paid(b)&&n>0)b.amount=n}openBill=null}else if(a==='plan'){if(!Number.isFinite(n)||n<0)return;s.bills[i].plan=Math.min(n,Math.max(0,s.bills[i].amount-paid(s.bills[i])));openBill=null}else if(a==='pay'){let b=s.bills[i];if(n<=0||n>b.amount-paid(b)+.00001)return alert('Enter an amount within the remaining balance');let attachment=null;if(f.receipt?.size){if(f.receipt.size>20000000||(!f.receipt.type.startsWith('image/')&&f.receipt.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!/^image\//.test(f.receipt.type)&&f.receipt.type!=='application/pdf')return alert('Choose an image or PDF');try{attachment=await readReceipt(f.receipt)}catch{return alert('Could not read attachment')}}if(n>b.amount-paid(b)+.00001)return alert('Balance changed; check amount');let oldPlan=Number(b.plan)||0;let payment={amount:n,date:f.date,receipt:attachment,planApplied:Math.min(oldPlan,n)};b.payments.push(payment);b.plan=Math.max(0,Math.round((oldPlan-n)*100)/100);let left=n;payment.checkApplied=[];for(let p of (s.checks||[]).slice().sort((a,b)=>a.date.localeCompare(b.date))){let v=Number(p.allocations?.[b.uid]||0),used=Math.min(v,left);if(used){p.allocations[b.uid]=Math.round((v-used)*100)/100;payment.checkApplied.push({index:s.checks.indexOf(p),amount:used});left-=used}}if(b.amount-paid(b)<.00001)b.plan=0;try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{b.payments.pop();b.plan=oldPlan;for(let x of payment.checkApplied||[])s.checks[x.index].allocations[b.uid]+=x.amount;return alert('Device storage is full or unavailable. Payment was not saved. Try a smaller attachment or no attachment.')}openBill=+i;if(Math.abs(b.amount-paid(b))<.00001){if(b.endDate&&b.repeat!=='One-time'&&nextDate(b)>b.endDate){earn('payoff:'+b.uid,'🏆','Final payment completed!',b.name+' · '+money(b.amount),true);return}earn('first-bill','🏅','Bill paid in full!',b.name+' · '+money(b.amount));return}}else if(a==='goal'){if(n<=0)return;s.goals.push({name:f.name,target:n,value:0})}else if(a==='goalpay'){let g=s.goals[i],before=g.value;g.value+=n;if(before<g.target&&g.value>=g.target){earn('goal:'+i,'🥇','Goal achieved!',g.name+' · '+money(g.target),true);return}}else s[a].push({...f,done:false});save()});document.addEventListener('click',e=>{let d=e.target.dataset;if(d.page){page=d.page;editing=false;selected=null;render();window.scrollTo(0,0)}if(d.move!==undefined){let i=+d.move;if(i>0){[s.bills[i-1],s.bills[i]]=[s.bills[i],s.bills[i-1]];save()}}});document.addEventListener('change',e=>{if(e.target.dataset.check){let [k,i]=e.target.dataset.check.split(':');const item=s[k][i];
+$('main').innerHTML=plannerUndoView()+h+plannerRemovedView()+(page==='Home'?householdMemberSettings()+settings()+navTabSettings()+peachBackupView():'')+householdNameChoices()+(warning?'<p>'+warning+'</p>':'');$('nav').innerHTML=navTabs().map(x=>'<button class="'+(page===x?'active':'')+'" data-page="'+x+'"><span style="pointer-events:none">'+navIcons[x]+'</span>'+x+'</button>').join('');if(page==='Calendar'&&vehicleLogOpen)showVehicleThumbs($('vehicle-log'));}
+document.addEventListener('submit',async e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),[a,i,j]=e.target.dataset.action.split(':'),n=Number(f.amount);const billPayUrl=(a==='bill'||a==='billsettings')?safeBillPayUrl(f.billPayUrl):'';if(billPayUrl===null)return alert('Enter an official payment link starting with https://, or leave it blank.');if(a==='customize-chore-room'||a==='customize-chore-template'){saveChoreCustomization(a,f);return}if(a==='chore-goal'){saveChoreGoal(f);return}if(a==='chore-goal-contribution'){await saveChoreContribution(i,f);return}if(a==='chore-goal-attachment'){await saveGoalAttachment(i,j,f);return}if(a==='chore-goal-weekly'){saveChoreWeeklyPlan(i,f);return}if(a==='chore-proof'){await completeChoreProof(i,f,j||'chores');return}if(a==='chore-rotation'){saveChoreRotation(i,f);return}if(a==='assign-room-chores'){assignRoomChores(f,new FormData(e.target).getAll('choices'));return}if(a==='add-room-chore'){addRoomChore(f);return}if(a==='family-profile'){await saveFamilyProfile(f);return}if(a==='family-member'){saveHouseholdMember(f);return}if(['chore-chart','meal-plan','grocery-item'].includes(a)){saveHouseholdEntry(a,i,f);return}if(a==='medication-plan'){await saveMedicationPlan(i,f);return}if(a==='refill-plan'){saveRefill(f);return}if(a==='day-route'){showDayRoute(f);return}if(a==='work-log'){saveWorkLog(i,f);return}if(a==='visit'){saveVisit(i,f);return}if(a==='follow-up'){saveFollowUp(f);return}if(a==='calendar-edit'){updateCalendarEntry(i,j,f);return}if(a==='vehicle-profile'){await saveVehicleProfile(i,f);return}if(a==='vehicle-service'){saveVehicleService(i,j,f);return}if(a==='event-media'){await saveEventMemories(i,new FormData(e.target).getAll('memories'));return}if(a==='peach-export'||a==='peach-preview'){await peachBackupForm(a,f,e.target.querySelector('button'));return}if(a==='icon'||a==='attach'){let b=s.bills[i],target=a==='icon'?b:b.payments[j],old={...target};let file=a==='icon'?f.photo:f.receipt;if(file?.size){if(file.size>20000000||(!file.type.startsWith('image/')&&file.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!['image/jpeg','image/png','image/webp',...(a==='attach'?['application/pdf']:[])].includes(file.type))return alert('Choose a supported image or PDF');try{target[a==='icon'?'photo':'receipt']=await readReceipt(file)}catch{return alert('Could not read file')}}if(a==='icon'){target.emoji=f.custom.trim()||f.emoji;if(f.removephoto)delete target.photo}try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{for(let k of Object.keys(target))delete target[k];Object.assign(target,old);return alert('Storage full or unavailable. Not saved.')}openBill=a==='attach'?+i:null;render();alert(a==='icon'?'Icon saved':'Attachment saved');return}else if(a==='appearance'){s.textsize=f.textsize;s.graph=f.graph;s.animations=f.animations!=='off';s.showBillSetAsides=f.billsetaside!=='hide'}else if(a==='income')s.income=n;else if(a==='bill'){if(!Number.isFinite(n)||n<=0||!f.name.trim()||!f.date)return alert('Enter a bill name, positive amount and due date.');if(f.endDate&&f.endDate<f.date)return alert('Final payment date must be on or after the due date.');s.bills.push({uid:crypto.randomUUID(),name:f.name,amount:n,date:f.date,plan:0,payments:[],billPayUrl,repeat:f.repeat,endDate:f.endDate||'',remind:Number(f.remind),anchor:Number(f.date.slice(-2))});setPayoff(s.bills[s.bills.length-1],f.payoff);setLoan(s.bills[s.bills.length-1],f);moneySection='Bills'}else if(a==='checkadd'){if(!Number.isFinite(n)||n<0||!f.date)return;s.checks??=[];s.checks.push({name:f.name,date:f.date,frequency:f.frequency,expected:n,actual:null,allocations:{}});selectedCheck=s.checks.length-1}else if(a==='checkedit'){if(!Number.isFinite(n)||n<0||!f.date)return;let p=s.checks[selectedCheck];Object.assign(p,{name:f.name,date:f.date,frequency:f.frequency,expected:n});if(!p.generated&&p.series){for(let q of s.checks.filter(x=>x.generated&&x.series===p.series)){q.name=f.name;q.expected=n;q.frequency=f.frequency}}}else if(a==='essentialreserve'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].essentialReserve=n}else if(a==='schedule'){let obj=i==='bill'?s.bills.find(b=>b.uid===j):s.goals[Number(j)];if(!obj||!Number.isFinite(n)||n<0)return;if(f.endDate&&f.endDate<f.date)return alert('Last date must be on or after first date');obj.schedule={frequency:f.frequency,date:f.date,amount:n,source:f.source,endDate:f.endDate||''};if(i==='bill'){obj.endDate=f.endDate||'';if(f.payoff!==''&&Number.isFinite(Number(f.payoff))&&Number(f.payoff)>=0){obj.payoffGroup??=crypto.randomUUID();let group=obj.payoffGroup,baseline=s.bills.filter(x=>x.payoffGroup===group).reduce((a,x)=>a+x.payments.filter(p=>p.date>=today()).reduce((v,p)=>v+Number(p.amount),0),0);for(let b of s.bills.filter(x=>x.payoffGroup===group)){b.payoffAmount=Number(f.payoff);b.payoffSince=today();b.payoffBaseline=baseline}}}}else if(a==='checkbatch'){let p=s.checks[selectedCheck],alloc={...p.allocations},sav={...p.savings};for(let b of s.bills){let key='bill_'+b.uid;if(!(key in f))continue;let v=Number(f[key]),other=s.checks.reduce((a,x)=>a+(x===p?0:Number(x.allocations?.[b.uid]||0)),0);if(!Number.isFinite(v)||v<0||v+other>b.amount-paid(b)+.00001)return alert('Check planned amount for '+b.name);alloc[b.uid]=v}for(let j=0;j<s.goals.length;j++){let v=Number(f['saving_'+j]||0);if(!Number.isFinite(v)||v<0)return;sav[j]=v}p.allocations=alloc;p.savings=sav;for(let b of s.bills)if(b.uid&&('bill_'+b.uid in f))b.plan=s.checks.reduce((a,x)=>a+Number(x.allocations?.[b.uid]||0),0)}else if(a==='saveplan'){let p=s.checks[Number(f.check)];if(!p||!Number.isFinite(n)||n<0)return;p.savings??={};p.savings[i]=n}else if(a==='checkactual'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].actual=n}else if(a==='billallocate'||a==='checkallocate'){if(a==='billallocate')selectedCheck=Number(f.check);let b=s.bills.find(x=>x.uid===i),p=s.checks[selectedCheck];if(!b||!p||!Number.isFinite(n)||n<0)return;let other=s.checks.reduce((sum,x)=>sum+(x===p?0:Number(x.allocations?.[i]||0)),0);if(n+other>b.amount-paid(b)+.00001)return alert('Combined plans cannot exceed the remaining bill balance');p.allocations[i]=n;b.plan=n+other}else if(a==='billsettings'){let b=s.bills[i];if(f.endDate&&f.endDate<(f.date||b.date))return alert('Final payment date must be on or after the due date.');b.billPayUrl=billPayUrl;setPayoff(b,f.payoff);setLoan(b,f);b.endDate=f.endDate||'';if(b.schedule)b.schedule.endDate=b.endDate;b.repeat=f.repeat;b.remind=Number(f.remind);if(!b.nextCreated){b.date=f.date||b.date;b.anchor=Number(b.date.slice(-2));if(n>=paid(b)&&n>0)b.amount=n}openBill=null}else if(a==='plan'){if(!Number.isFinite(n)||n<0)return;s.bills[i].plan=Math.min(n,Math.max(0,s.bills[i].amount-paid(s.bills[i])));openBill=null}else if(a==='pay'){let b=s.bills[i];if(n<=0||n>b.amount-paid(b)+.00001)return alert('Enter an amount within the remaining balance');let attachment=null;if(f.receipt?.size){if(f.receipt.size>20000000||(!f.receipt.type.startsWith('image/')&&f.receipt.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!/^image\//.test(f.receipt.type)&&f.receipt.type!=='application/pdf')return alert('Choose an image or PDF');try{attachment=await readReceipt(f.receipt)}catch{return alert('Could not read attachment')}}if(n>b.amount-paid(b)+.00001)return alert('Balance changed; check amount');let oldPlan=Number(b.plan)||0;let payment={amount:n,date:f.date,receipt:attachment,planApplied:Math.min(oldPlan,n)};b.payments.push(payment);b.plan=Math.max(0,Math.round((oldPlan-n)*100)/100);let left=n;payment.checkApplied=[];for(let p of (s.checks||[]).slice().sort((a,b)=>a.date.localeCompare(b.date))){let v=Number(p.allocations?.[b.uid]||0),used=Math.min(v,left);if(used){p.allocations[b.uid]=Math.round((v-used)*100)/100;payment.checkApplied.push({index:s.checks.indexOf(p),amount:used});left-=used}}if(b.amount-paid(b)<.00001)b.plan=0;try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{b.payments.pop();b.plan=oldPlan;for(let x of payment.checkApplied||[])s.checks[x.index].allocations[b.uid]+=x.amount;return alert('Device storage is full or unavailable. Payment was not saved. Try a smaller attachment or no attachment.')}openBill=+i;if(Math.abs(b.amount-paid(b))<.00001){if(b.endDate&&b.repeat!=='One-time'&&nextDate(b)>b.endDate){earn('payoff:'+b.uid,'🏆','Final payment completed!',b.name+' · '+money(b.amount),true);return}earn('first-bill','🏅','Bill paid in full!',b.name+' · '+money(b.amount));return}}else if(a==='goal'){if(n<=0)return;s.goals.push({name:f.name,target:n,value:0})}else if(a==='goalpay'){let g=s.goals[i],before=g.value;g.value+=n;if(before<g.target&&g.value>=g.target){earn('goal:'+i,'🥇','Goal achieved!',g.name+' · '+money(g.target),true);return}}else s[a].push({...f,done:false});save()});document.addEventListener('click',e=>{let d=e.target.dataset;if(d.page){page=d.page;editing=false;selected=null;render();window.scrollTo(0,0)}if(d.move!==undefined){let i=+d.move;if(i>0){[s.bills[i-1],s.bills[i]]=[s.bills[i],s.bills[i-1]];save()}}});document.addEventListener('change',e=>{if(e.target.dataset.check){let [k,i]=e.target.dataset.check.split(':');const item=s[k][i];
   if(k==='chores'||(k==='meals'&&isCookingChore(item))){commitChoreCompletion(item,e.target.checked);return;}
   item.done=e.target.checked;
   if(k==='care'&&item.done){
