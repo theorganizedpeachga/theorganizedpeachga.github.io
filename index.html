@@ -152,18 +152,54 @@ function checkBillsDeposit(p){
   return Number.isSafeInteger(p?.billDepositCents)&&p.billDepositCents>=0?p.billDepositCents/100:null;
 }
 function billsReservedFromCheck(p,allocatedAndPaid){return Math.max(checkBillsDeposit(p)??0,allocatedAndPaid)}
+const homeDays=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+function homePaydayEnd(){
+  if(Number.isInteger(s.homePaydayEnd)&&s.homePaydayEnd>=0&&s.homePaydayEnd<7)return s.homePaydayEnd;
+  const checks=(s.checks||[]).filter(p=>!p.generated&&p.date);
+  const weekly=checks.filter(p=>p.frequency==='Weekly');
+  const recurring=weekly.length?weekly:checks.filter(p=>p.frequency==='Every two weeks');
+  const days=new Set(recurring.map(p=>new Date(p.date+'T12:00:00').getDay()).filter(Number.isInteger));
+  return days.size===1?days.values().next().value:6;
+}
 function homeWeekBounds(day){
-  const date=new Date(day+'T12:00:00'),start=new Date(date),end=new Date(date);
-  start.setDate(date.getDate()-date.getDay());end.setDate(date.getDate()+6-date.getDay());
+  const end=new Date(day+'T12:00:00');
+  end.setDate(end.getDate()+(homePaydayEnd()-end.getDay()+7)%7);
+  const start=new Date(end);start.setDate(start.getDate()-6);
   return {lo:dateKey(start),hi:dateKey(end)};
 }
-function homeUnpaidBillsThisWeek(day=today()){
-  const {lo,hi}=homeWeekBounds(day);
-  return indexedPlannerItems(s.bills)
-    .filter(({item})=>item.date&&item.date>=lo&&item.date<=hi)
+function homeBillRows(){
+  return indexedPlannerItems(s.bills).filter(({item})=>item.date)
     .map(({item,index})=>({...item,index,balance:(Math.round(item.amount*100)-Math.round(paid(item)*100))/100}))
     .filter(item=>item.balance>0).sort((a,b)=>a.date.localeCompare(b.date));
 }
+function homeUnpaidBillsThisWeek(day=today()){
+  const {lo,hi}=homeWeekBounds(day);
+  return homeBillRows().filter(b=>b.date>=lo&&b.date<=hi);
+}
+function homeEarlierUnpaidBills(day=today()){
+  const {lo}=homeWeekBounds(day);
+  return homeBillRows().filter(b=>b.date<lo);
+}
+function homeWeekCaption(day=today()){
+  const {lo,hi}=homeWeekBounds(day);
+  return pretty(lo)+' – '+pretty(hi);
+}
+function homePaydayControl(){
+  return '<details><summary>Payday week · '+homeWeekCaption()+'</summary>'+
+    '<label>This week ends on<select id="home-payday-end"><option value="">Use my recurring payday</option>'+
+    homeDays.map((label,i)=>'<option value="'+i+'" '+(s.homePaydayEnd===i?'selected':'')+'>'+label+'</option>').join('')+
+    '</select></label><small>Automatic uses one shared weekly payday if possible, or Saturday if no single payday is set.</small></details>';
+}
+document.addEventListener('change',e=>{
+  if(e.target.id!=='home-payday-end')return;
+  const v=e.target.value;
+  if(v==='')delete s.homePaydayEnd;
+  else if(/^[0-6]$/.test(v))s.homePaydayEnd=Number(v);
+  else return;
+  save();
+  const field=document.getElementById('home-payday-end');
+  if(field){field.closest('details').open=true;field.focus({preventScroll:true});}
+});
 function homePaydayRows(day){
   const {lo,hi}=homeWeekBounds(day);
   const checks=(s.checks||[]).map((p,index)=>({p,index})).filter(({p})=>p.date>=lo&&p.date<=hi)
@@ -178,7 +214,7 @@ function homeBillsDeposits(){
     (received?'Bills deposit received: '+money(received.cents/100):'Expected into Bills: '+money(expected))+'</p>'+
     ((received||p.date<=day)?'<button type="button" '+(ruleId?'data-direct-deposit="'+esc(ruleId)+'" data-deposit-date="'+esc(p.date)+'"':'data-billdeposit-received="'+index+'"')+(received?' data-receipt-undo>Undo received':' >Mark Bills deposit received')+'</button>':'')+'</div>';
   const matched=new Set(checks.map(({index})=>index));
-  return '<section class="item" aria-labelledby="home-bills-deposits-title"><h2 id="home-bills-deposits-title">Paychecks this week</h2>'+
+  return '<section class="item" aria-labelledby="home-bills-deposits-title"><h2 id="home-bills-deposits-title">Paychecks this week</h2><p>'+homeWeekCaption(day)+'</p>'+
     (checks.length?'<p><strong>Expected take-home this week: '+money(total)+'</strong></p>':'<p>No paychecks entered for this week.</p>')+
     checks.map(({p,index})=>'<div class="item"><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+
       '<p>Expected paycheck: '+money(p.expected)+'</p>'+
@@ -276,7 +312,7 @@ function activeBillAllocations(check){
   const removed=new Set(s.bills.filter(bill=>bill.removed||bill.statementSuperseded).map(bill=>bill.uid));
   return Object.entries(check.allocations||{}).reduce((sum,[key,amount])=>sum+(removed.has(key)?0:Number(amount)),paycheckCushion(check));
 }
-const widgets={income:['Money available',()=>money(s.income-payments()),'Money'],bills:['Bills due this week',()=>money(homeUnpaidBillsThisWeek().reduce((sum,b)=>sum+Math.round(b.balance*100),0)/100),'Money'],events:['Events',()=>activePlannerItems(s.events).length,'Calendar'],tasks:['Tasks remaining',()=>activePlannerItems([...s.chores,...s.lists,...s.care]).filter(x=>!x.done&&!rxReminderPaused(x)).length,'Lists'],goals:['Savings & debt goals',()=>s.goals.length,'Money'],chores:['Chores remaining',()=>s.chores.filter(x=>!x.done).length,'Chores'],meals:['Meals planned',()=>s.meals.length,'Meals'],care:['Care tasks',()=>activePlannerItems(s.care).filter(x=>!x.done&&!rxReminderPaused(x)).length,'Care']};
+const widgets={income:['Money available',()=>money(s.income-payments()),'Money'],bills:['Bills due this payday week',()=>money(homeUnpaidBillsThisWeek().reduce((sum,b)=>sum+Math.round(b.balance*100),0)/100),'Money'],events:['Events',()=>activePlannerItems(s.events).length,'Calendar'],tasks:['Tasks remaining',()=>activePlannerItems([...s.chores,...s.lists,...s.care]).filter(x=>!x.done&&!rxReminderPaused(x)).length,'Lists'],goals:['Savings & debt goals',()=>s.goals.length,'Money'],chores:['Chores remaining',()=>s.chores.filter(x=>!x.done).length,'Chores'],meals:['Meals planned',()=>s.meals.length,'Meals'],care:['Care tasks',()=>activePlannerItems(s.care).filter(x=>!x.done&&!rxReminderPaused(x)).length,'Care']};
 if(!Array.isArray(s.widgets))s.widgets=['income','bills','events','tasks'];
 const pretty=d=>d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}):'No date';
 function ring(label,p,color){p=Math.max(0,Math.min(100,Math.round(p||0)));return '<div class="ring"><div class="circle" style="--ring:'+color+';--pct:'+p+'%"><b>'+p+'%</b></div>'+label+'</div>'}
@@ -284,7 +320,7 @@ function todayAtAGlance(){
   const date=today();
   const events=activePlannerItems(s.events).filter(event=>event.date>=date).sort((a,b)=>
     a.date.localeCompare(b.date)||(a.time||'').localeCompare(b.time||''));
-  const bills=homeUnpaidBillsThisWeek(date);
+  const bills=homeUnpaidBillsThisWeek(date),earlier=homeEarlierUnpaidBills(date);
   const care=activePlannerItems(s.care).filter(item=>!item.done&&item.date&&!rxReminderPaused(item)).sort((a,b)=>a.date.localeCompare(b.date));
   const when=item=>item.date===date?'Today':item.date&&item.date<date?'Overdue · '+pretty(item.date):pretty(item.date);
   const row=(item,action,detail,amount='')=>'<button class="billrow glance-row planner-tinted"'+plannerAccent(item)+' '+action+'><span><strong>'+
@@ -300,7 +336,8 @@ function todayAtAGlance(){
   return '<section aria-labelledby="today-glance"><h2 id="today-glance">Today at a glance</h2><div class="glance-grid">'+
     group('events','Appointments & activities',events,event=>row(event,'data-home-date="'+esc(event.date)+'"',
       [event.date===date?'Today':pretty(event.date),event.time&&new Date(event.date+'T'+event.time).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})].filter(Boolean).join(' · ')),'Nothing scheduled')+
-    group('bills','Bills due this week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',when(bill),money(bill.balance)),'No unpaid bills due this week')+
+    group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',when(bill),money(bill.balance)),'No unpaid bills due this payday week')+
+    (earlier.length?group('pastBills','Past due from earlier weeks',earlier,bill=>row(bill,'data-calbill="'+bill.index+'"',when(bill),money(bill.balance)),''):'')+
     group('care','Medication refills & care',care,item=>row(item,'data-page="Care"',
       [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No dated refills or care tasks')+
     '</div></section>';
@@ -554,7 +591,7 @@ document.addEventListener('click',event=>{
   peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.')+(rows.some(row=>row.kind==='planned_payment')?' Planned payments are in Calendar and Money → Bills. No payments were recorded.':'')+(oldBills.size?' Archived '+oldBills.size+' earlier bill'+(oldBills.size===1?'':'s')+'.':'');
   render();
 });
-function home(){return homeBillsDeposits()+todayAtAGlance()+familyDayView()+calendarCountdowns()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
+function home(){return homeBillsDeposits()+homePaydayControl()+todayAtAGlance()+familyDayView()+calendarCountdowns()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
 function swap(a,b){let i=s.widgets.indexOf(a),j=s.widgets.indexOf(b);if(i>=0&&j>=0){[s.widgets[i],s.widgets[j]]=[s.widgets[j],s.widgets[i]];selected=null;save()}}
 document.addEventListener('pointerdown',e=>{let w=e.target.closest('.editwidget');if(!w||e.target.closest('.remove'))return;drag={k:w.dataset.widget,x:e.clientX,y:e.clientY};w.setPointerCapture(e.pointerId)});
 document.addEventListener('pointerup',e=>{if(!drag)return;let a=drag;drag=null;let w=document.elementFromPoint(e.clientX,e.clientY)?.closest('.editwidget');if(Math.hypot(e.clientX-a.x,e.clientY-a.y)>12){if(w)swap(a.k,w.dataset.widget)}else if(selected&&selected!==a.k)swap(selected,a.k);else{selected=selected===a.k?null:a.k;render()}});
