@@ -152,20 +152,30 @@ function checkBillsDeposit(p){
   return Number.isSafeInteger(p?.billDepositCents)&&p.billDepositCents>=0?p.billDepositCents/100:null;
 }
 function billsReservedFromCheck(p,allocatedAndPaid){return Math.max(checkBillsDeposit(p)??0,allocatedAndPaid)}
-function homeBillsDepositsRows(day){
+function homePaydayRows(day){
   const date=new Date(day+'T12:00:00'),start=new Date(date),end=new Date(date);
   start.setDate(date.getDate()-date.getDay());end.setDate(date.getDate()+6-date.getDay());
   const lo=dateKey(start),hi=dateKey(end);
-  return billDepositForecast(lo,hi);
+  const checks=(s.checks||[]).map((p,index)=>({p,index})).filter(({p})=>p.date>=lo&&p.date<=hi)
+    .sort((a,b)=>a.p.date.localeCompare(b.p.date)||a.p.name.localeCompare(b.p.name));
+  return {checks,deposits:billDepositForecast(lo,hi)};
 }
 function homeBillsDeposits(){
-  const day=today(),rows=homeBillsDepositsRows(day);
-  if(!rows.length)return '';
-  return '<section class="item" aria-labelledby="home-bills-deposits-title"><h2 id="home-bills-deposits-title">Bills account deposits this week</h2>'+
-    '<p>Peach doesn’t check your bank. Mark a deposit received after you see it land.</p>'+
-    rows.map(({p,index,ruleId,expected,received})=>'<div class="item"><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+'<p>'+
-      (received?money(received.cents/100)+' · Received':' '+money(expected)+' · Expected')+'</p>'+
-      ((received||p.date<=day)?'<button type="button" '+(ruleId?'data-direct-deposit="'+esc(ruleId)+'" data-deposit-date="'+esc(p.date)+'"':'data-billdeposit-received="'+index+'"')+(received?' data-receipt-undo>Undo received':' >Mark received')+'</button>':'')+'</div>').join('')+'</section>';
+  const day=today(),{checks,deposits}=homePaydayRows(day);
+  if(!checks.length&&!deposits.length)return '';
+  const total=checks.reduce((sum,{p})=>sum+Number(p.expected||0),0);
+  const depositRow=({p,index,ruleId,expected,received})=>'<div><p>'+
+    (received?'Bills deposit received: '+money(received.cents/100):'Expected into Bills: '+money(expected))+'</p>'+
+    ((received||p.date<=day)?'<button type="button" '+(ruleId?'data-direct-deposit="'+esc(ruleId)+'" data-deposit-date="'+esc(p.date)+'"':'data-billdeposit-received="'+index+'"')+(received?' data-receipt-undo>Undo received':' >Mark Bills deposit received')+'</button>':'')+'</div>';
+  const matched=new Set(checks.map(({index})=>index));
+  return '<section class="item" aria-labelledby="home-bills-deposits-title"><h2 id="home-bills-deposits-title">Paychecks this week</h2>'+
+    (checks.length?'<p><strong>Expected take-home this week: '+money(total)+'</strong></p>':'<p>No paychecks entered for this week.</p>')+
+    checks.map(({p,index})=>'<div class="item"><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+
+      '<p>Expected paycheck: '+money(p.expected)+'</p>'+
+      (p.actual==null?'':'<p>Recorded take-home: '+money(p.actual)+'</p>')+
+      deposits.filter(x=>x.index===index).map(depositRow).join('')+'</div>').join('')+
+    deposits.filter(x=>!matched.has(x.index)).map(x=>'<div class="item"><strong>'+esc(x.p.name)+'</strong> · '+pretty(x.p.date)+depositRow(x)+'</div>').join('')+
+    (deposits.length?'<small>Bills deposits are shown separately and aren’t added to take-home. Peach doesn’t check your bank.</small>':'')+'</section>';
 }
 function confirmBillsDeposit(index,undo){
   const p=s.checks?.[index],expected=checkBillsDeposit(p),day=today();
