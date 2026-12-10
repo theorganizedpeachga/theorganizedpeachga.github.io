@@ -157,12 +157,15 @@ document.addEventListener('click',event=>{
 const peachImportTabs={bill:'bills',event:'events',reminder:'care',planned_payment:'datedPaymentPlans'};
 const peachImportNames={bill:'Bill',event:'Calendar',reminder:'Care reminder',planned_payment:'Planned payment'};
 const peachFrequencies=['One-time','Weekly','Every two weeks','Monthly','Quarterly','Yearly'];
-let peachImportPreview=null;
+let peachImportPreview=null,peachImportAttempt=0;
 let peachImportNotice='';
 function peachImportView(){
   return '<details class="item"><summary>Import bills, events & reminders</summary>'+
-    '<p>Choose a Peach import file from ChatGPT to review its entries.</p>'+
-    '<label>Peach import file <input id="peach-import-file" type="file" accept=".json,application/json"></label>'+
+    '<p>Paste your copied bill list or choose a Peach import file. Nothing is saved until you review it.</p>'+
+    '<label>Paste import text<textarea id="peach-import-paste" rows="4" maxlength="256000" spellcheck="false" autocomplete="off"></textarea></label>'+
+    '<button type="button" id="peach-import-review-paste">Review pasted entries</button>'+
+    '<details><summary>Use a file instead</summary>'+
+    '<label>Peach import file <input id="peach-import-file" type="file" accept=".json,application/json"></label></details>'+
     '<div id="peach-import-preview"></div></details>'+
     '<p role="status" id="peach-import-notice" '+(peachImportNotice?'':'hidden')+'>'+esc(peachImportNotice)+'</p>';
 }
@@ -254,6 +257,21 @@ function paintPeachImportPreview(target,preview){
         (duplicate?' · Duplicate skipped':overlap?' · ⚠ Time overlaps another calendar event':'')+'</label></div>';
     }).join('')+'</fieldset><button type="button" id="peach-import-save">Import selected entries</button><p role="status" id="peach-import-status"></p>';
 }
+function peachReviewImportText(raw,input,target){
+  let text=String(raw||'').trim();
+  if(!text)throw new Error('Paste the bill list here first.');
+  if(text.length>256000)throw new Error('Use import text under 256 KB.');
+  const fenced=text.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);
+  if(fenced)text=fenced[1].trim();
+  const entries=peachImportEntries(text);
+  peachImportPreview={input,entries,archiveBills:false,rows:[],omitted:new Set()};
+  paintPeachImportPreview(target,peachImportPreview);
+}
+document.addEventListener('input',event=>{
+  if(event.target.id!=='peach-import-paste'||peachImportPreview?.input!==event.target)return;
+  peachImportPreview=null;
+  $('peach-import-preview').textContent='Text changed. Tap Review pasted entries again.';
+});
 document.addEventListener('change',async event=>{
   const input=event.target;
   const preview=peachImportPreview;
@@ -270,22 +288,27 @@ document.addEventListener('change',async event=>{
   }
   if(input.id!=='peach-import-file')return;
   const target=$('peach-import-preview');
-  const file=input.files[0];
+  const file=input.files[0],attempt=++peachImportAttempt;
   peachImportPreview=null;
   target.textContent='';
   if(!file)return;
   try{
     if(file.size>256000)throw new Error('Choose a Peach import file under 256 KB.');
     const raw=await file.text();
-    if(!input.isConnected||input.files[0]!==file)return;
-    const entries=peachImportEntries(raw);
-    peachImportPreview={input,entries,archiveBills:false,rows:[],omitted:new Set()};
-    paintPeachImportPreview(target,peachImportPreview);
+    if(!input.isConnected||input.files[0]!==file||attempt!==peachImportAttempt)return;
+    peachReviewImportText(raw,input,target);
   }catch(error){
-    if(input.isConnected&&input.files[0]===file)target.textContent=error instanceof SyntaxError?'This file is not valid JSON.':error.message;
+    if(input.isConnected&&input.files[0]===file&&attempt===peachImportAttempt)target.textContent=error instanceof SyntaxError?'This file is not valid JSON.':error.message;
   }
 });
 document.addEventListener('click',event=>{
+  if(event.target.closest('#peach-import-review-paste')){
+    const input=$('peach-import-paste'),target=$('peach-import-preview');
+    ++peachImportAttempt;peachImportPreview=null;
+    try{peachReviewImportText(input.value,input,target);}
+    catch(error){target.textContent=error instanceof SyntaxError?'Copy the entire bill list, including the opening and closing braces, then paste it here.':error.message;}
+    return;
+  }
   if(!event.target.closest('#peach-import-save')||!peachImportPreview?.input.isConnected)return;
   const panel=$('peach-import-preview');
   const status=$('peach-import-status');
