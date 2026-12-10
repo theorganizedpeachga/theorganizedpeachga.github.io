@@ -152,10 +152,20 @@ function checkBillsDeposit(p){
   return Number.isSafeInteger(p?.billDepositCents)&&p.billDepositCents>=0?p.billDepositCents/100:null;
 }
 function billsReservedFromCheck(p,allocatedAndPaid){return Math.max(checkBillsDeposit(p)??0,allocatedAndPaid)}
-function homePaydayRows(day){
+function homeWeekBounds(day){
   const date=new Date(day+'T12:00:00'),start=new Date(date),end=new Date(date);
   start.setDate(date.getDate()-date.getDay());end.setDate(date.getDate()+6-date.getDay());
-  const lo=dateKey(start),hi=dateKey(end);
+  return {lo:dateKey(start),hi:dateKey(end)};
+}
+function homeUnpaidBillsThisWeek(day=today()){
+  const {lo,hi}=homeWeekBounds(day);
+  return indexedPlannerItems(s.bills)
+    .filter(({item})=>item.date&&item.date>=lo&&item.date<=hi)
+    .map(({item,index})=>({...item,index,balance:(Math.round(item.amount*100)-Math.round(paid(item)*100))/100}))
+    .filter(item=>item.balance>0).sort((a,b)=>a.date.localeCompare(b.date));
+}
+function homePaydayRows(day){
+  const {lo,hi}=homeWeekBounds(day);
   const checks=(s.checks||[]).map((p,index)=>({p,index})).filter(({p})=>p.date>=lo&&p.date<=hi)
     .sort((a,b)=>a.p.date.localeCompare(b.p.date)||a.p.name.localeCompare(b.p.name));
   return {checks,deposits:billDepositForecast(lo,hi)};
@@ -266,7 +276,7 @@ function activeBillAllocations(check){
   const removed=new Set(s.bills.filter(bill=>bill.removed||bill.statementSuperseded).map(bill=>bill.uid));
   return Object.entries(check.allocations||{}).reduce((sum,[key,amount])=>sum+(removed.has(key)?0:Number(amount)),paycheckCushion(check));
 }
-const widgets={income:['Money available',()=>money(s.income-payments()),'Money'],bills:['Bills still due',()=>money(total()-payments()),'Money'],events:['Events',()=>activePlannerItems(s.events).length,'Calendar'],tasks:['Tasks remaining',()=>activePlannerItems([...s.chores,...s.lists,...s.care]).filter(x=>!x.done&&!rxReminderPaused(x)).length,'Lists'],goals:['Savings & debt goals',()=>s.goals.length,'Money'],chores:['Chores remaining',()=>s.chores.filter(x=>!x.done).length,'Chores'],meals:['Meals planned',()=>s.meals.length,'Meals'],care:['Care tasks',()=>activePlannerItems(s.care).filter(x=>!x.done&&!rxReminderPaused(x)).length,'Care']};
+const widgets={income:['Money available',()=>money(s.income-payments()),'Money'],bills:['Bills due this week',()=>money(homeUnpaidBillsThisWeek().reduce((sum,b)=>sum+Math.round(b.balance*100),0)/100),'Money'],events:['Events',()=>activePlannerItems(s.events).length,'Calendar'],tasks:['Tasks remaining',()=>activePlannerItems([...s.chores,...s.lists,...s.care]).filter(x=>!x.done&&!rxReminderPaused(x)).length,'Lists'],goals:['Savings & debt goals',()=>s.goals.length,'Money'],chores:['Chores remaining',()=>s.chores.filter(x=>!x.done).length,'Chores'],meals:['Meals planned',()=>s.meals.length,'Meals'],care:['Care tasks',()=>activePlannerItems(s.care).filter(x=>!x.done&&!rxReminderPaused(x)).length,'Care']};
 if(!Array.isArray(s.widgets))s.widgets=['income','bills','events','tasks'];
 const pretty=d=>d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}):'No date';
 function ring(label,p,color){p=Math.max(0,Math.min(100,Math.round(p||0)));return '<div class="ring"><div class="circle" style="--ring:'+color+';--pct:'+p+'%"><b>'+p+'%</b></div>'+label+'</div>'}
@@ -274,8 +284,7 @@ function todayAtAGlance(){
   const date=today();
   const events=activePlannerItems(s.events).filter(event=>event.date>=date).sort((a,b)=>
     a.date.localeCompare(b.date)||(a.time||'').localeCompare(b.time||''));
-  const bills=indexedPlannerItems(s.bills).map(({item,index})=>({...item,index,balance:item.amount-paid(item)}))
-    .filter(bill=>bill.balance>.00001).sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999'));
+  const bills=homeUnpaidBillsThisWeek(date);
   const care=activePlannerItems(s.care).filter(item=>!item.done&&item.date&&!rxReminderPaused(item)).sort((a,b)=>a.date.localeCompare(b.date));
   const when=item=>item.date===date?'Today':item.date&&item.date<date?'Overdue · '+pretty(item.date):pretty(item.date);
   const row=(item,action,detail,amount='')=>'<button class="billrow glance-row planner-tinted"'+plannerAccent(item)+' '+action+'><span><strong>'+
@@ -291,7 +300,7 @@ function todayAtAGlance(){
   return '<section aria-labelledby="today-glance"><h2 id="today-glance">Today at a glance</h2><div class="glance-grid">'+
     group('events','Appointments & activities',events,event=>row(event,'data-home-date="'+esc(event.date)+'"',
       [event.date===date?'Today':pretty(event.date),event.time&&new Date(event.date+'T'+event.time).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})].filter(Boolean).join(' · ')),'Nothing scheduled')+
-    group('bills','Bills due',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',when(bill),money(bill.balance)),'No unpaid bills')+
+    group('bills','Bills due this week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',when(bill),money(bill.balance)),'No unpaid bills due this week')+
     group('care','Medication refills & care',care,item=>row(item,'data-page="Care"',
       [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No dated refills or care tasks')+
     '</div></section>';
