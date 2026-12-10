@@ -406,7 +406,8 @@ function dayRouteForm(date){
   return '<details class="item"><summary>Plan my route</summary>'+
     form('day-route','<label>Route date<input name="date" type="date" value="'+esc(date)+'" required></label>'+
       '<label>Starting address (optional)<input name="start" maxlength="300" placeholder="Use current location"></label>'+
-      '<label>Home or final address (optional)<input name="finish" maxlength="300" placeholder="Where the route should end"></label>',
+      '<label>Home or final address (optional)<input name="finish" maxlength="300" placeholder="Where the route should end"></label>'+
+      '<label>Add a stop by typing or dictating (optional)<input name="stopCommand" maxlength="350" placeholder="Peach, add a stop at Walmart on my way home"></label>',
       'Show route stops')+'<div id="day-route-results" aria-live="polite"></div></details>';
 }
 function dayRouteStops(date){
@@ -439,11 +440,25 @@ function dayRouteLinks(start,stops){
   }
   return links;
 }
+function routeStopCommand(text){
+  const command=text.trim().replace(/^peach[\s,:]+/i,'');
+  const match=command.match(/^add\s+(?:a\s+)?stop\s+(?:at|to|by)\s+(.+?)(?:\s+on\s+(?:my|the)\s+way\s+home)?[.!?]?$/i);
+  return match?.[1].trim()||'';
+}
 function showDayRoute(fields){
   const output=$('day-route-results');
   const stops=dayRouteStops(fields.date);
+  const command=fields.stopCommand.trim();
+  const extra=command?routeStopCommand(command):'';
+  if(command&&!extra){output.textContent='Try saying “Peach, add a stop at Walmart on my way home.”';return;}
+  const finish=fields.finish.trim();
+  if(extra&&/way home[.!?]?$/i.test(command)&&!finish){
+    output.textContent='Enter a home or final address to place that stop before it.';
+    return;
+  }
+  if(extra)stops.push({name:'Extra stop',location:extra});
   if(!stops.length){output.textContent='No events or visits with a location on this date.';return;}
-  if(fields.finish.trim())stops.push({name:'Final stop',location:fields.finish.trim()});
+  if(finish)stops.push({name:'Final stop',location:finish});
   const links=dayRouteLinks(fields.start.trim(),stops);
   output.innerHTML='<ol>'+stops.map(stop=>'<li><strong>'+esc(stop.name)+'</strong> · '+
     esc([stop.time,stop.minutes?stop.minutes+' min at stop':'',stop.location].filter(Boolean).join(' · '))+'</li>').join('')+'</ol>'+
