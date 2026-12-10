@@ -207,7 +207,7 @@ document.addEventListener('click',event=>{
   peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.');
   render();
 });
-function home(){return todayAtAGlance()+choreWeekSummary()+choreActivityView()+familyDayView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done).map(x=>'<div class="item">'+esc(x.name)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
+function home(){return todayAtAGlance()+familyDayView()+choreWeekSummary()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done).map(x=>'<div class="item">'+esc(x.name)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
 function swap(a,b){let i=s.widgets.indexOf(a),j=s.widgets.indexOf(b);if(i>=0&&j>=0){[s.widgets[i],s.widgets[j]]=[s.widgets[j],s.widgets[i]];selected=null;save()}}
 document.addEventListener('pointerdown',e=>{let w=e.target.closest('.editwidget');if(!w||e.target.closest('.remove'))return;drag={k:w.dataset.widget,x:e.clientX,y:e.clientY};w.setPointerCapture(e.pointerId)});
 document.addEventListener('pointerup',e=>{if(!drag)return;let a=drag;drag=null;let w=document.elementFromPoint(e.clientX,e.clientY)?.closest('.editwidget');if(Math.hypot(e.clientX-a.x,e.clientY-a.y)>12){if(w)swap(a.k,w.dataset.widget)}else if(selected&&selected!==a.k)swap(selected,a.k);else{selected=selected===a.k?null:a.k;render()}});
@@ -1054,47 +1054,76 @@ function saveRefill(fields){
     monthly,lead:Number(fields.lead),anchor:Number(dates.runsOut.slice(-2))}});
   save();
 }
-let familyDayName='',familyDayDate='';
+let familyDayDate='';
+const familyDayPeriods={Daily:'Day',Weekly:'Week',Monthly:'Month'};
+function familyDayPeriod(){
+  return Object.hasOwn(familyDayPeriods,s.familyDayPeriod)?s.familyDayPeriod:'Daily';
+}
 function familyDayEntries(person,date){
   const key=householdNameKey(person);
   const entries=[];
   const groups=[['events','Event','Calendar'],['chores','Chore','Chores'],['meals','Meal','Meals'],['lists','Task','Lists'],['care','Care reminder','Care']];
   for(const [collection,label,page] of groups){
     for(const item of activePlannerItems(s[collection])){
-      if(item.date!==date||householdNameKey(item.person||'')!==key)continue;
-      entries.push({name:item.name,label:collection==='events'?(item.category||'Event'):label,
+      const assigned=item.person||'';
+      if(item.date!==date||(key&&householdNameKey(assigned)!==key))continue;
+      entries.push({name:item.name,label:collection==='events'?(item.category||'Event'):label,person:assigned,
         time:item.time||'',done:!!item.done,detail:item.room||item.slot||item.location||'',page});
     }
   }
   for(const item of medicationEntriesForDate(date)){
-    if(householdNameKey(item.person)!==key)continue;
-    entries.push({name:item.medicationName,label:'Medication',time:item.time,detail:item.period,page:'Care'});
+    if(key&&householdNameKey(item.person)!==key)continue;
+    entries.push({name:item.medicationName,label:'Medication',person:item.person,time:item.time,detail:item.period,page:'Care'});
   }
-  return entries.sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99'));
+  return entries.sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||a.person.localeCompare(b.person));
 }
 function familyDayView(){
   const names=householdMembers();
   if(!names.length)return '';
-  const person=names.includes(familyDayName)?familyDayName:names[0];
-  const date=familyDayDate||today();
-  const entries=familyDayEntries(person,date);
+  const person=names.includes(s.familyDayPerson)?s.familyDayPerson:'';
+  const date=familyDayDate||today(),period=familyDayPeriod();
+  const {from,to}=choreChartRange(date,period);
+  const days=[];
+  for(const day=new Date(from+'T12:00:00');dateKey(day)<=to;day.setDate(day.getDate()+1)){
+    const key=dateKey(day),entries=familyDayEntries(person,key);
+    if(entries.length)days.push({key,entries});
+  }
+  const row=(entry,key)=>'<button type="button" class="billrow" '+
+    (entry.page==='Calendar'?'data-home-date="'+esc(key)+'"':'data-page="'+entry.page+'"')+
+    '><span><strong>'+esc(entry.name)+'</strong><small>'+
+    esc([entry.time?routeClock(routeClockMinutes(entry.time)):'Anytime',person?'':entry.person||'Unassigned',
+      entry.label,entry.detail,entry.done?'Done':''].filter(Boolean).join(' · '))+'</small></span></button>';
   return '<details class="item" id="family-day"><summary>Family day</summary>'+
-    '<label>Person <select id="family-day-person">'+names.map(name=>'<option '+(name===person?'selected':'')+'>'+esc(name)+'</option>').join('')+
+    '<div class="chore-period-controls" role="group" aria-label="Family schedule view">'+
+      Object.entries(familyDayPeriods).map(([key,label])=>'<button type="button" data-family-period="'+key+'" aria-pressed="'+(key===period)+'">'+label+'</button>').join('')+
+    '</div><label>Person <select id="family-day-person"><option value="">Everyone</option>'+
+      names.map(name=>'<option '+(name===person?'selected':'')+'>'+esc(name)+'</option>').join('')+
     '</select></label> <label>Date <input id="family-day-date" type="date" value="'+esc(date)+'"></label>'+
-    (entries.length?entries.map(entry=>'<button type="button" class="billrow" '+
-      (entry.page==='Calendar'?'data-home-date="'+esc(date)+'"':'data-page="'+entry.page+'"')+'><span><strong>'+esc(entry.name)+'</strong><small>'+
-      esc([entry.time?routeClock(routeClockMinutes(entry.time)):'Anytime',entry.label,entry.detail,entry.done?'Done':''].filter(Boolean).join(' · '))+
-      '</small></span></button>').join(''):'<p>No items assigned to '+esc(person)+' for this day.</p>')+
+    '<p class="muted">'+(from===to?pretty(from):pretty(from)+' – '+pretty(to))+'</p>'+
+    (days.length?days.map(({key,entries})=>period==='Daily'?entries.map(entry=>row(entry,key)).join(''):
+      '<details open><summary>'+pretty(key)+'</summary>'+entries.map(entry=>row(entry,key)).join('')+'</details>').join(''):
+      '<p>No scheduled items'+(person?' for '+esc(person):'')+' in this view.</p>')+
     '</details>';
 }
 document.addEventListener('change',event=>{
   const input=event.target;
-  if(input.id==='family-day-person')familyDayName=input.value;
-  else if(input.id==='family-day-date'&&input.value)familyDayDate=input.value;
-  else return;
-  render();
+  if(input.id==='family-day-person'){
+    s.familyDayPerson=input.value;
+    save();
+  }else if(input.id==='family-day-date'&&input.value){
+    familyDayDate=input.value;
+    render();
+  }else return;
   $('family-day').open=true;
   $(input.id).focus({preventScroll:true});
+});
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-family-period]');
+  if(!button||!Object.hasOwn(familyDayPeriods,button.dataset.familyPeriod))return;
+  s.familyDayPeriod=button.dataset.familyPeriod;
+  save();
+  $('family-day').open=true;
+  document.querySelector('[data-family-period="'+s.familyDayPeriod+'"]')?.focus({preventScroll:true});
 });
 function householdMembers(){
   return Array.isArray(s.familyMembers)?s.familyMembers:[];
@@ -1235,8 +1264,11 @@ function rotationDates(){
       dates.add(dateKey(day));
     }
   }
-  if(page==='Calendar'||(page==='Chores'&&choreChartPeriod()==='Monthly')){
-    const selectedMonth=page==='Calendar'?(calMonth||today().slice(0,7)):(chorePickerDate||today()).slice(0,7);
+  const monthlyChores=page==='Chores'&&choreChartPeriod()==='Monthly';
+  const monthlyFamily=page==='Home'&&familyDayPeriod()==='Monthly';
+  if(page==='Calendar'||monthlyChores||monthlyFamily){
+    const selectedMonth=page==='Calendar'?(calMonth||today().slice(0,7)):
+      ((monthlyFamily?familyDayDate:chorePickerDate)||today()).slice(0,7);
     const month=selectedMonth.split('-').map(Number);
     const end=new Date(month[0],month[1],0).getDate();
     for(let day=1;day<=end;day++)dates.add(month[0]+'-'+String(month[1]).padStart(2,'0')+'-'+String(day).padStart(2,'0'));
