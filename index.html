@@ -133,7 +133,7 @@ function todayAtAGlance(){
       [event.date===date?'Today':pretty(event.date),event.time&&new Date(event.date+'T'+event.time).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})].filter(Boolean).join(' · ')),'Nothing scheduled')+
     group('bills','Bills due',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',when(bill),money(bill.balance)),'No unpaid bills')+
     group('care','Medication refills & care',care,item=>row(item,'data-page="Care"',
-      [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person].filter(Boolean).join(' · ')),'No dated refills or care tasks')+
+      [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No dated refills or care tasks')+
     '</div></section>';
 }
 document.addEventListener('click',event=>{
@@ -620,7 +620,7 @@ function projectedQuarterlyBills(month){
   });
 }
 function calendarEntryTools(entry){
-  if(entry.fulfillmentId)return rxFulfillmentControls(entry)+' <button type="button" data-page="Care">Open Care to reschedule</button>';
+  if(entry.fulfillmentId)return rxFulfillmentContactView(rxFulfillmentPharmacy(entry))+rxFulfillmentControls(entry)+' <button type="button" data-page="Care">Open Care to reschedule</button>';
   if(entry.kind==='Planned payment')return '<button type="button" data-open-payment-plans>See planned payments in Bills</button>';
   if(entry.billProjection)return s.bills[entry.bill]?.removed?'':'<button type="button" data-calbill="'+entry.bill+'">View recurring bill</button>';
   if(entry.seriesOriginalDate)return '<button type="button" data-calseries="'+esc(entry.seriesOriginalDate)+'">Go to original event to edit</button>';
@@ -1679,7 +1679,7 @@ function medicationFields(item={}){
     '<small>For a phone alert, use Export reminders to Calendar below and import the file into your phone calendar.</small></details>'+
     '<details><summary>Prescriber &amp; pharmacy</summary>'+
     input('prescriber','Prescriber name','maxlength="160"')+input('prescriberPhone','Prescriber phone','type="tel" maxlength="30"')+
-    input('pharmacy','Pharmacy name','maxlength="160"')+input('pharmacyPhone','Pharmacy phone','type="tel" maxlength="30"')+'</details>'+
+    input('pharmacy','Pharmacy name','maxlength="160"')+input('pharmacyPhone','Pharmacy phone','type="tel" maxlength="30"')+input('pharmacyAddress','Pharmacy address','maxlength="300"')+'</details>'+
     '<label>Instructions from the label, doctor, or pharmacist<textarea name="instructions" rows="3" maxlength="2000">'+esc(item.instructions||'')+'</textarea></label>'+
     '<label>Medication label photo (optional)<input name="labelPhoto" type="file" accept="image/*"></label>'+
     (item.photo||item.photoFile?'<label><input name="removePhoto" type="checkbox"> Remove saved photo</label>':'')+
@@ -1788,6 +1788,24 @@ let rxFulfillmentOpen='',rxFulfillmentNotice='';
 function rxFulfillmentControls(entry){
   return '<button type="button" data-rx-fulfillment-done="'+esc(entry.fulfillmentId)+'">'+(entry.done?'Undo done':'Mark reminder done')+'</button>';
 }
+function rxFulfillmentPharmacy(entry,med){
+  if(entry&&Object.hasOwn(entry,'reminderPharmacy'))return {name:entry.reminderPharmacy||'',phone:entry.reminderPharmacyPhone||'',address:entry.reminderPharmacyAddress||''};
+  const item=med||(s.medicationPlans||[]).find(x=>x.id===entry?.fulfillmentMedicationId);
+  return {name:item?.pharmacy||'',phone:item?.pharmacyPhone||'',address:item?.pharmacyAddress||''};
+}
+function rxPharmacyFields(contact){
+  return '<details><summary>Pharmacy for this reminder</summary>'+
+    '<label>Pharmacy name<input name="reminderPharmacy" maxlength="160" value="'+esc(contact.name)+'"></label>'+
+    '<label>Pharmacy phone<input name="reminderPharmacyPhone" type="tel" maxlength="30" value="'+esc(contact.phone)+'"></label>'+
+    '<label>Pharmacy address<input name="reminderPharmacyAddress" maxlength="300" value="'+esc(contact.address)+'"></label></details>';
+}
+function rxFulfillmentContactView(contact){
+  if(!contact||!contact.name&&!contact.phone&&!contact.address)return '';
+  const tel=medicationPhoneNumber(contact.phone);
+  return '<div class="calendar-location"><strong>'+esc(contact.name||'Pharmacy')+'</strong>'+
+    (tel?'<div><a href="tel:'+esc(tel)+'" aria-label="'+esc('Call '+(contact.name||'the pharmacy'))+'">'+esc(contact.phone)+'</a></div>':'')+
+    (contact.address?'<div><a href="https://www.google.com/maps/dir/?api=1&amp;destination='+esc(encodeURIComponent(contact.address))+'" target="_blank" rel="noopener noreferrer">'+esc(contact.address)+'</a></div>':'')+'</div>';
+}
 function rxFulfillmentView(med){
   const rows=activePlannerItems(s.care).filter(x=>x.fulfillmentMedicationId===med.id).sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time));
   return '<details class="item" '+(rxFulfillmentOpen===med.id?'open':'')+'><summary>Pickup or delivery reminder</summary>'+
@@ -1796,13 +1814,13 @@ function rxFulfillmentView(med){
     form('rx-fulfillment:'+med.id,
       '<label>Reminder type<select name="fulfillmentType"><option value="pickup">Pick up prescription</option><option value="delivery">Check prescription delivery</option></select></label>'+
       '<label>Reminder date<input name="date" type="date" required min="'+esc(today())+'" value="'+esc(today())+'"></label>'+
-      '<label>Reminder time<input name="time" type="time" required></label>','Add to my plans')+
+      '<label>Reminder time<input name="time" type="time" required></label>'+rxPharmacyFields(rxFulfillmentPharmacy(null,med)),'Add to my plans')+
     rows.map(entry=>'<div class="item"><strong>'+esc(entry.name)+'</strong><p>'+esc(pretty(entry.date)+' · '+routeClock(routeClockMinutes(entry.time)))+(entry.done?' · Done':'')+'</p>'+
-      rxFulfillmentControls(entry)+' <button type="button" data-rx-fulfillment-remove="'+esc(entry.fulfillmentId)+'">Remove reminder</button>'+
-      '<details><summary>Change date or time</summary>'+
+      rxFulfillmentContactView(rxFulfillmentPharmacy(entry,med))+rxFulfillmentControls(entry)+' <button type="button" data-rx-fulfillment-remove="'+esc(entry.fulfillmentId)+'">Remove reminder</button>'+
+      '<details><summary>Edit time or pharmacy</summary>'+
       form('rx-fulfillment:'+med.id+':'+entry.fulfillmentId,'<input type="hidden" name="fulfillmentType" value="'+esc(entry.fulfillmentType)+'">'+
         '<label>Reminder date<input name="date" type="date" min="'+esc(today())+'" value="'+esc(entry.date)+'" required></label>'+
-        '<label>Reminder time<input name="time" type="time" value="'+esc(entry.time)+'" required></label>','Save date and time')+'</details></div>').join('')+'</details>';
+        '<label>Reminder time<input name="time" type="time" value="'+esc(entry.time)+'" required></label>'+rxPharmacyFields(rxFulfillmentPharmacy(entry,med)),'Save reminder details')+'</details></div>').join('')+'</details>';
 }
 function commitRxFulfillment(care,medId,message){
   try{localStorage.setItem('peach-web-test',JSON.stringify({...s,care}));}
@@ -1819,7 +1837,13 @@ function saveRxFulfillment(medId,reminderId,fields){
   if(reminderId&&!prior)return;
   if(activePlannerItems(s.care).some(x=>x!==prior&&x.fulfillmentMedicationId===medId&&x.fulfillmentType===kind&&x.date===fields.date&&x.time===fields.time))
     return alert('This reminder is already on the schedule.');
+  const contact=rxFulfillmentPharmacy(prior,med);
+  const name=String(fields.reminderPharmacy??contact.name).trim().slice(0,160);
+  const phone=String(fields.reminderPharmacyPhone??contact.phone).trim().slice(0,30);
+  const address=String(fields.reminderPharmacyAddress??contact.address).trim().slice(0,300);
+  if(phone&&!medicationPhoneNumber(phone))return alert('Enter a valid pharmacy phone number, or leave it blank.');
   const entry={name:rxFulfillmentNames[kind],person:med.person,date:fields.date,time:fields.time,done:prior?.done===true,
+    reminderPharmacy:name,reminderPharmacyPhone:phone,reminderPharmacyAddress:address,
     fulfillmentType:kind,fulfillmentId:prior?.fulfillmentId||crypto.randomUUID(),fulfillmentMedicationId:medId};
   medicationOpenPerson=householdNameKey(med.person);
   commitRxFulfillment(prior?s.care.map(x=>x===prior?entry:x):[...s.care,entry],medId,'Reminder saved to Calendar and the day plan.');
@@ -1844,7 +1868,7 @@ function medicationRecordCard(item){
     (item.active===false||item.current===false?'':(medicationPeriods.some(([key])=>item.times?.[key])?
       '<p class="muted">'+esc(medicationPeriods.filter(([key])=>item.times?.[key]).map(([key,label])=>label+' '+routeClock(routeClockMinutes(item.times[key]))).join(' · '))+'</p>':''))+
     (item.instructions?'<p class="visit-note">'+esc(item.instructions)+'</p>':'')+
-    medicationContact('Prescriber',item.prescriber,item.prescriberPhone)+medicationContact('Pharmacy',item.pharmacy,item.pharmacyPhone)+
+    medicationContact('Prescriber',item.prescriber,item.prescriberPhone)+rxFulfillmentContactView(rxFulfillmentPharmacy(null,item))+
     medicationLabelView(item)+medicationPriceView(item)+rxFulfillmentView(item)+'<details><summary>Edit medication</summary>'+
     form('medication-plan:'+item.id,medicationFields(item),'Save medication')+'</details></article>';
 }
@@ -2057,8 +2081,8 @@ async function saveMedicationPlan(id,fields){
     photo:cleared?null:previous?.photo||null,
     photoFile:newPhotoId||(cleared?'':previous?.photoFile||''),photoMime:newPhotoMime||(cleared?'':previous?.photoMime||''),
     photoFileName:newPhotoName||(cleared?'':previous?.photoFileName||''),fillDate,refillDate,refillCalendar:!!refillDate&&fields.refillCalendar==='on',refillAlert,refillLead:Number.isInteger(refillLead)?refillLead:5,refillContact:medicationRefillContact(fields)};
-  for(const field of ['dose','schedule','prescriber','prescriberPhone','pharmacy','pharmacyPhone'])
-    item[field]=String(fields[field]||'').trim().slice(0,160);
+  for(const field of ['dose','schedule','prescriber','prescriberPhone','pharmacy','pharmacyPhone','pharmacyAddress'])
+    item[field]=String(fields[field]||'').trim().slice(0,field==='pharmacyAddress'?300:160);
   const medicationPlans=previous?current.map(stored=>stored.id===id?item:stored):[...current,item];
   try{localStorage.setItem('peach-web-test',JSON.stringify({...s,medicationPlans}));}
   catch{
@@ -2196,7 +2220,7 @@ function familyDayEntries(person,date){
       if(item.date!==date||(key&&householdNameKey(assigned)!==key))continue;
       const cooking=collection==='meals'&&isCookingChore(item);
       entries.push({name:cooking?cookingTaskName(item):item.name,label:cooking?'Cooking chore':collection==='events'?(item.category||'Event'):label,person:assigned,
-        time:item.time||'',emoji:item.emoji,accent:item.accent,done:!!item.done,countAsTask:collection==='chores'||collection==='lists'||cooking,detail:[item.room||item.slot||item.location,choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '),page});
+        time:item.time||'',emoji:item.emoji,accent:item.accent,done:!!item.done,countAsTask:collection==='chores'||collection==='lists'||cooking,detail:[item.room||item.slot||item.location,choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '),reminderPharmacy:item.fulfillmentId?rxFulfillmentPharmacy(item):null,page});
     }
   }
   for(const item of medicationEntriesForDate(date)){
@@ -2218,7 +2242,7 @@ function familyDayCard(name,days,period){
     (entry.page==='Calendar'?'data-home-date="'+esc(date)+'"':entry.page==='Meals'?'data-meal-jump="'+esc(date)+'"':'data-page="'+entry.page+'"')+
     '><span><strong>'+plannerItemLabel(entry)+'</strong><small>'+
     esc([entry.time?routeClock(routeClockMinutes(entry.time)):'Anytime',entry.label,entry.detail,
-      entry.done?'Done':entry.countAsTask?'To do':''].filter(Boolean).join(' · '))+'</small></span></button>';
+      entry.done?'Done':entry.countAsTask?'To do':''].filter(Boolean).join(' · '))+'</small></span></button>'+rxFulfillmentContactView(entry.reminderPharmacy);
   return '<details class="family-day-card" data-family-card="'+esc(key)+'" style="--family-card-color:'+(name?familyProfile(name).color:'#806875')+'" '+(openFamilyDayCards.has(key)?'open':'')+'>'+
     '<summary>'+(name?familyBadge(name):'Unassigned')+counts+progress+'</summary><div class="family-day-schedule">'+
     (days.length?days.map(({date,entries})=>(period==='Daily'?'':'<h4>'+pretty(date)+'</h4>')+entries.map(entry=>row(entry,date)).join('')).join(''):
