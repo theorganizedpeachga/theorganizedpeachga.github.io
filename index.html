@@ -116,6 +116,37 @@ function checkBillsDeposit(p){
   return Number.isSafeInteger(p?.billDepositCents)&&p.billDepositCents>=0?p.billDepositCents/100:null;
 }
 function billsReservedFromCheck(p,allocatedAndPaid){return Math.max(checkBillsDeposit(p)??0,allocatedAndPaid)}
+function homeBillsDepositsRows(day){
+  const date=new Date(day+'T12:00:00'),start=new Date(date),end=new Date(date);
+  start.setDate(date.getDate()-date.getDay());end.setDate(date.getDate()+6-date.getDay());
+  const lo=dateKey(start),hi=dateKey(end);
+  return (s.checks||[]).map((p,index)=>({p,index,expected:checkBillsDeposit(p),received:p.billDepositReceived}))
+    .filter(x=>x.p.date>=lo&&x.p.date<=hi&&(x.expected>0||Number.isSafeInteger(x.received?.cents)))
+    .sort((a,b)=>a.p.date.localeCompare(b.p.date)||a.index-b.index);
+}
+function homeBillsDeposits(){
+  const day=today(),rows=homeBillsDepositsRows(day);
+  if(!rows.length)return '';
+  return '<section class="item" aria-labelledby="home-bills-deposits-title"><h2 id="home-bills-deposits-title">Bills account deposits this week</h2>'+
+    '<p>Peach doesn’t check your bank. Mark a deposit received after you see it land.</p>'+
+    rows.map(({p,index,expected,received})=>'<div class="item"><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+'<p>'+
+      (received?money(received.cents/100)+' · Received':' '+money(expected)+' · Expected')+'</p>'+
+      (received?'<button type="button" data-billdeposit-received="'+index+'" data-receipt-undo>Undo received</button>':
+        p.date<=day?'<button type="button" data-billdeposit-received="'+index+'">Mark received</button>':'')+'</div>').join('')+'</section>';
+}
+function confirmBillsDeposit(index,undo){
+  const p=s.checks?.[index],expected=checkBillsDeposit(p),day=today();
+  if(!p||(!undo&&(!(expected>0)||p.date>day||p.billDepositReceived))||(undo&&!p.billDepositReceived))return false;
+  const checks=s.checks.map(q=>q!==p?q:{...q,billDepositReceived:undo?null:{cents:p.billDepositCents,day}});
+  const pending={...s,checks};
+  try{localStorage.setItem('peach-web-test',JSON.stringify(pending))}
+  catch{alert('Deposit status wasn’t saved. Please try again.');return false}
+  s=pending;render();return true;
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-billdeposit-received]');
+  if(button)confirmBillsDeposit(Number(button.dataset.billdepositReceived),button.hasAttribute('data-receipt-undo'));
+});
 function billSpendingFromCheck(index){
   return s.bills.reduce((total,b)=>total+(b.payments||[]).reduce((sum,p)=>sum+(p.checkApplied||[]).filter(x=>x.index===index).reduce((n,x)=>n+Number(x.amount||0),0),0),0);
 }
@@ -467,7 +498,7 @@ document.addEventListener('click',event=>{
   peachImportNotice='Imported '+rows.length+(rows.length===1?' entry.':' entries.')+(rows.some(row=>row.kind==='planned_payment')?' Planned payments are in Calendar and Money → Bills. No payments were recorded.':'')+(oldBills.size?' Archived '+oldBills.size+' earlier bill'+(oldBills.size===1?'':'s')+'.':'');
   render();
 });
-function home(){return todayAtAGlance()+familyDayView()+calendarCountdowns()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
+function home(){return homeBillsDeposits()+todayAtAGlance()+familyDayView()+calendarCountdowns()+choreWeekSummary()+choreGoalsView()+choreActivityView()+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
 function swap(a,b){let i=s.widgets.indexOf(a),j=s.widgets.indexOf(b);if(i>=0&&j>=0){[s.widgets[i],s.widgets[j]]=[s.widgets[j],s.widgets[i]];selected=null;save()}}
 document.addEventListener('pointerdown',e=>{let w=e.target.closest('.editwidget');if(!w||e.target.closest('.remove'))return;drag={k:w.dataset.widget,x:e.clientX,y:e.clientY};w.setPointerCapture(e.pointerId)});
 document.addEventListener('pointerup',e=>{if(!drag)return;let a=drag;drag=null;let w=document.elementFromPoint(e.clientX,e.clientY)?.closest('.editwidget');if(Math.hypot(e.clientX-a.x,e.clientY-a.y)>12){if(w)swap(a.k,w.dataset.widget)}else if(selected&&selected!==a.k)swap(selected,a.k);else{selected=selected===a.k?null:a.k;render()}});
