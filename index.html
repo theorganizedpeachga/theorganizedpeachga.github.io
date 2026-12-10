@@ -1095,7 +1095,7 @@ function choreFields(item={}){
     '<label>Time (optional)<input type="time" name="time" value="'+esc(item.time||'')+'"></label>';
 }
 const livingRoomChores=['Dust','Sweep','Mop','Vacuum','Clean baseboards','Clean window sills','Clean door','Clean windows'];
-let chorePickerDate='',chorePickerPerson='',chorePickerSelected=[],choreListPerson='';
+let chorePickerDate='',chorePickerPerson='',chorePickerSelected=[];
 const kitchenChores=['Wash dishes','Wipe counters','Sweep','Mop','Take out trash'];
 const choreFrequencies=['Daily','Weekly','Monthly'];
 function rotationOccurrence(rule,date){
@@ -1293,22 +1293,29 @@ function addRoomChore(fields){
   save();
 }
 function choreWeekSummary(onLists=false){
-  const date=today();
-  const rows=choresInWeek(date).filter(({item})=>!item.done&&(!onLists||!choreListPerson||
-    householdNameKey(item.person||'')===householdNameKey(choreListPerson)))
+  const date=today(),{from,to}=choreWeek(date);
+  const people=householdMembers();
+  const person=people.includes(s.choreSummaryPerson)?s.choreSummaryPerson:'';
+  const completed=!!s.choreSummaryCompleted;
+  const rows=indexedPlannerItems(s.chores).filter(({item})=>item.date&&item.date<=to&&
+    (!item.done||(completed&&item.date>=from))&&(!person||householdNameKey(item.person||'')===householdNameKey(person)))
     .sort((a,b)=>a.item.date.localeCompare(b.item.date)||(a.item.time||'99:99').localeCompare(b.item.time||'99:99'));
-  if(!rows.length&&!onLists)return '';
-  const cards=group=>group.map(({item,index})=>'<label class="chore-summary-row"><input type="checkbox" data-check="chores:'+index+'"> <span><strong>'+
-    esc(item.name)+'</strong><small>'+esc([item.room,item.person,item.date<date?'Overdue · '+pretty(item.date):pretty(item.date)].filter(Boolean).join(' · '))+
+  if(!rows.length&&!people.length&&!onLists)return '';
+  const cards=group=>group.map(({item,index})=>'<label class="chore-summary-row"><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+'> <span><strong>'+
+    esc(item.name)+'</strong><small>'+esc([item.room,item.person,pretty(item.date)].filter(Boolean).join(' · '))+
     '</small></span></label>').join('');
-  const todayRows=rows.filter(({item})=>item.date<=date);
-  const upcoming=rows.filter(({item})=>item.date>date);
+  const group=(label,items)=>items.length?'<h4>'+label+'</h4>'+cards(items):'';
+  const pending=rows.filter(({item})=>!item.done);
+  const checked=rows.filter(({item})=>item.done);
   return '<section class="item" aria-labelledby="chore-week-summary"><h3 id="chore-week-summary">Chores this week</h3>'+
-    (onLists?'<label>Show chores for <select id="chore-list-person"><option value="">Everyone</option>'+
-      householdMembers().map(name=>'<option '+(name===choreListPerson?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>':'')+
-    (todayRows.length?'<h4>Today and overdue</h4>'+cards(todayRows):'')+
-    (upcoming.length?'<h4>Later this week</h4>'+cards(upcoming):'')+
-    (!rows.length?'<p>No unfinished chores for this week.</p>':'')+'</section>';
+    '<label>Show chores for <select id="chore-list-person"><option value="">Everyone</option>'+
+      people.map(name=>'<option '+(name===person?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label> '+
+    '<label><input id="chore-show-completed" type="checkbox" '+(completed?'checked':'')+'> Show completed</label>'+
+    group('Overdue',pending.filter(({item})=>item.date<date))+
+    group('Today',pending.filter(({item})=>item.date===date))+
+    group('Later this week',pending.filter(({item})=>item.date>date))+
+    group('Completed this week',checked)+
+    (!rows.length?'<p>No unfinished chores for this view.</p>':'')+'</section>';
 }
 document.addEventListener('change',event=>{
   const input=event.target;
@@ -1316,8 +1323,17 @@ document.addEventListener('change',event=>{
     chorePickerDate=input.value;
     chorePickerPerson=input.form.elements.person.value;
     chorePickerSelected=new FormData(input.form).getAll('choices');
-  }else if(input.id==='chore-list-person')choreListPerson=input.value;
-  else return;
+  }else if(input.id==='chore-list-person'){
+    s.choreSummaryPerson=input.value;
+    save();
+    $(input.id).focus({preventScroll:true});
+    return;
+  }else if(input.id==='chore-show-completed'){
+    s.choreSummaryCompleted=input.checked;
+    save();
+    $(input.id).focus({preventScroll:true});
+    return;
+  }else return;
   render();
   $(input.id).focus({preventScroll:true});
 });
@@ -1325,7 +1341,7 @@ function choreChart(){
   const groups=new Map();
   const week=choreWeek(chorePickerDate||today());
   for(const row of indexedPlannerItems(s.chores)){
-    if(row.item.roomChoreId&&(row.item.date<week.from||row.item.date>week.to))continue;
+    if(row.item.roomChoreId&&(row.item.date>week.to||(row.item.date<week.from&&row.item.done)))continue;
     const person=row.item.person?.trim()||'Unassigned';
     const key=householdNameKey(person);
     if(!groups.has(key))groups.set(key,{person,rows:[]});
