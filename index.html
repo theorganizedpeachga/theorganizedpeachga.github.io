@@ -1552,9 +1552,53 @@ document.addEventListener('click',event=>{
   status.textContent='Copied into the draft for you to review. Nothing has been saved yet.';
   previewLoanDraft(form,block);
 });
+function loanImageFile(file){
+  return /^image\//i.test(file?.type||'')||/\.(?:png|jpe?g|webp|heic|heif)$/i.test(file?.name||'');
+}
+async function loanStatementImportText(files,pasted,report){
+  if(!files.length)return pasted;
+  if(files.length>4)throw Error('Choose up to four screenshots or statements at a time.');
+  if(files.some(file=>loanImageFile(file)&&file.size>12000000))throw Error('Choose screenshots under 12 MB each.');
+  let worker=null,timer,stopped=false;
+  const read=async()=>{
+    report(files.some(loanImageFile)?'Getting the private photo reader ready…':'Reading the statement on this device…');
+    const sources=[];
+    for(let i=0;i<files.length;i++){
+      if(stopped)break;
+      const file=files[i];
+      if(!loanImageFile(file)){sources.push(await statementFileText(file));continue;}
+      if(!worker){
+        const engine=await schedulePhotoEngine();
+        if(stopped)break;
+        const created=await engine.createWorker('eng',1,{
+          workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',
+          corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',
+          cacheMethod:'none'
+        });
+        if(stopped){await created.terminate().catch(()=>{});break;}
+        worker=created;
+      }
+      report('Reading screenshot '+(i+1)+' of '+files.length+' on this device…');
+      const image=await resizeSchedulePhoto(file);
+      if(stopped)break;
+      const result=await worker.recognize(image);
+      const text=String(result?.data?.text||'').trim();
+      if(text)sources.push(text);
+    }
+    return sources.join('\n\n');
+  };
+  try{
+    const text=await Promise.race([read(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('The screenshot reader timed out. Try one clear screenshot at a time.')),55000)})]);
+    if(!text.trim()&&files.some(loanImageFile))throw Error('No readable text found. Try a clearer screenshot or paste the statement text.');
+    return text;
+  }finally{
+    stopped=true;clearTimeout(timer);
+    if(worker)await worker.terminate().catch(()=>{});
+  }
+}
 function loanImportFields(){
-  return '<details data-loan-prefill><summary>Prefill from a loan statement (optional)</summary><p>Choose a PDF with selectable text or a plain text file, or paste the relevant lines. Peach reads it on this device and never uploads the statement. Review all fields before saving.</p>'+
-    '<label>Loan statement<input type="file" data-loan-statement-file accept=".pdf,.txt,application/pdf,text/plain"></label>'+
+  return '<details data-loan-prefill><summary>Prefill from a loan statement (optional)</summary><p>Choose a screenshot, a PDF with selectable text, or a plain text file. Screenshots are read on this device and fill a draft automatically. Check every number before saving.</p>'+
+    '<label>Loan statement or screenshots<input type="file" data-loan-statement-file multiple accept=".pdf,.txt,application/pdf,text/plain,image/*"></label>'+
     '<label>Or paste statement text<textarea data-loan-statement-text rows="3" maxlength="40000" placeholder="Principal balance, interest rate, principal + interest payment…"></textarea></label>'+
     '<button type="button" data-read-loan-statement>Fill blank loan fields</button><p data-loan-import-status role="status"></p><details><summary>Starting a brand-new loan?</summary><button type="button" data-new-loan-principal>Use the financed amount as the starting balance</button><button type="button" data-new-loan-pi>Use payment as principal + interest only</button><p>Use the first option only before any payments. Use the second only if the regular payment has no separately added charges or fees.</p></details><button type="button" data-preview-loan-draft>Preview payoff estimate</button><p data-loan-preview-status role="status"></p></details>';
 }
@@ -1565,7 +1609,8 @@ document.addEventListener('click',async event=>{
   if(!input.files.length&&!paste.value.trim()){status.textContent='Choose a statement or paste its text first.';return;}
   btn.disabled=true;status.textContent='Reading the statement on this device…';
   try{
-    const statement=paste.value.trim()||await statementFileText(input.files[0]);
+    input.disabled=true;
+    const statement=await loanStatementImportText([...input.files],paste.value.trim(),text=>{if(form.isConnected)status.textContent=text;});
     const card=form.elements.namedItem('loan_kind')?.value==='card';
     const values=card?creditStatement(statement):parseLoanStatement(statement);block._loanTiming=loanStatementTiming(statement);
     if(!form.isConnected)return;
@@ -1574,12 +1619,20 @@ document.addEventListener('click',async event=>{
       const field=form.elements.namedItem(key==='billPayUrl'?'billPayUrl':key==='dueAmount'?'amount':'loan_'+key);
       if(field&&field.value===''){field.value=String(value);filled.push(loanStatementFieldNames[key]);}
     }
-    if(filled.length){form.elements.namedItem('loanEnabled').checked=true;status.textContent='Filled '+filled.join(', ')+'. Check the entries and confirm the payment website with your lender before saving. Nothing has been saved yet.';}
+    if(filled.length){form.elements.namedItem('loanEnabled').checked=true;status.textContent='Filled '+filled.join(', ')+'. Compare these with your statement before saving.'+(filled.includes('payment website')?' Confirm the payment website with your lender.':'')+' Nothing has been saved yet.';}
     else status.textContent=Object.keys(values).length?'The matching fields were already filled. Nothing changed.':'No clear loan amounts found. Paste the exact labeled lines or fill in the fields manually.';
     if(card){const due=form.elements.namedItem('date'),timing=block._loanTiming;if(form.dataset.action==='bill'&&timing.date)due.value=timing.date;const out=block.querySelector('[data-loan-preview-status]');if(out)out.textContent='Review the statement minimum, full balance, APR, and due date before saving to Bills and Debt.';}
     else previewLoanDraft(form,block);
-  }catch(err){status.textContent=err?.name==='PasswordException'?'This PDF is password-protected. Paste the relevant text or enter the fields manually.':err?.message?.startsWith('The PDF reader')||err?.message?.startsWith('Calculator')||err?.message?.startsWith('This looks')||err?.message?.startsWith('Choose')||err?.message?.startsWith('Pick')?err.message:'Couldn’t read that PDF on this device. Paste the relevant text or enter the fields manually.';}
-  finally{btn.disabled=false;}
+  }catch(err){
+    const detail=String(err?.message||'');
+    status.textContent=err?.name==='PasswordException'?'This PDF is password-protected. Paste the relevant text or enter the fields manually.':
+      /^(?:The PDF reader|Calculator|This looks|Choose|Pick|The screenshot reader timed|No readable text)/.test(detail)?detail:
+      'Couldn’t read that file on this device. Try a clear screenshot or paste the relevant text.';
+  }finally{btn.disabled=false;input.disabled=false;}
+});
+document.addEventListener('change',event=>{
+  const input=event.target.closest?.('[data-loan-statement-file]');
+  if(input&&[...input.files].some(loanImageFile))input.closest('details')?.querySelector('[data-read-loan-statement]')?.click();
 });
 function loanContactsForm(l){
   return '<label>Lender or loan servicer<input name="loan_lenderName" maxlength="100" value="'+esc(l.lenderName||'')+'"></label>'+
