@@ -364,7 +364,7 @@ function homeRecordPaymentForm(row,surface='home'){
     '<label>Amount actually paid ($)<input type="number" name="amount" min=".01" max="'+(left/100).toFixed(2)+'" step=".01" inputmode="decimal" required value="'+(prefill/100).toFixed(2)+'"></label>'+
     '<label>Date paid<input type="date" name="date" required max="'+esc(day)+'" value="'+esc(day)+'"></label>'+
     '<p data-after-bill-payment="'+left+'" '+(fixedPayoffBill(bill)?'data-payoff-left':'')+'>After this payment: '+esc(money((left-prefill)/100))+ (fixedPayoffBill(bill)?' left to pay off':' still owed')+'</p>'+
-    '<small>Only log a payment you already made. This doesn’t send money.</small>','Save recorded payment')+'</details>';
+    billAccountPaymentOption(bill)+'<small>Only log a payment you already made. This doesn’t send money.</small>','Save recorded payment')+'</details>';
 }
 function homeSavedBillPlans(day=today(),onlyThisWeek=false){
   const {lo,hi}=homeWeekBounds(day),rows=savedBillPlanRows();
@@ -1359,7 +1359,7 @@ document.addEventListener('input',event=>{
   const target=event.target;
   if(target.name==='amount'&&target.form?.dataset.action?.startsWith('pay:'))updateBillPaymentPreview(target.form);
 });
-function billCard(b,i){let remaining=billOwedCents(b)/100,cap=billPaymentLimit(b)/100,pct=Math.max(0,Math.min(100,Math.round(100*paid(b)/(b.amount||1))));return '<article class="compactbill" style="border-left:6px solid '+(styleColor(b.accent)||billStatus(b).color)+'" data-priority="'+i+'"><div class="billheading">'+(s.billOrder==='priority'&&remaining>0?'<button class="grip" type="button" data-priorityhandle="'+i+'" aria-label="Move bill priority">⠿</button>':'')+'<button type="button" class="billbadge" data-iconopen="'+i+'" aria-label="Customize bill color or icon">'+billIcon(b)+'</button><span class="billname"><b>'+esc(b.name)+'</b><small>Due '+pretty(b.date)+'</small>'+(b.endDate&&!fixedPayoffBill(b)?'<small>Final payment: '+esc(b.endDate)+'</small>':'')+billScheduledPaymentLabel(b)+paidNextDue(b,remaining)+'</span></div>'+billAmountTiles(b,i,remaining)+(billsRecordedPayment?.bill===b&&b.payments.includes(billsRecordedPayment.payment)?'<p role="status">'+esc(money(billsRecordedPayment.payment.amount)+' recorded. '+money(remaining)+' remaining for the bill due '+pretty(b.date)+'.')+'</p>':'')+'<div style="background:'+billStatus(b).color+';color:#211821;border-radius:9px;padding:9px 12px;margin:8px 0;font-weight:700">'+(remaining===0?'✓ ':'⏰ ')+billStatus(b).label+'</div><div id="iconeditor'+i+'" hidden>'+iconEditor(b,i)+'</div><details id="bill-settings-'+i+'"><summary>Edit bill · payment link & payoff</summary>'+form('billsettings:'+i,'<label>Original billed amount<input name="amount" type="number" step=".01" value="'+b.amount+'"></label><small>Record payments below to update the remaining balance automatically.</small><label>Due date<input name="date" type="date" value="'+esc(b.date)+'"></label>'+recurrenceFields(b)+billAccountFundingFields(b)+billPayFields(b)+plannerStyleFields(b),'Save bill settings')+plannerRemoveButton('bills',i)+(b.nextCreated?'<small>Next cycle already created; edit that bill for future changes.</small>':'')+'</details>'+billArrangementOptions(b,i,remaining)+billDebtCatchUpView(b,i)+billSetAside(b,remaining)+(s.graph==='Progress circle'?'<div class="billring">'+ring('Paid',pct,'#9b78b8')+'</div>':'<progress max="100" value="'+pct+'"></progress>')+'<div class="billmeta"><span>'+money(paid(b))+' paid</span><span>'+b.payments.length+' payment'+(b.payments.length===1?'':'s')+' recorded</span></div>'+billAllocation(b)+'<div class="billactions"><button data-panel="payment:'+i+'">+ Payment</button><button data-panel="history:'+i+'">View history</button>'+billPayShortcut(b)+'</div>'+(safeBillPayUrl(b.billPayUrl)?'<small class="muted bill-pay-host">'+esc(new URL(b.billPayUrl).hostname)+'</small>':'')+'<div class="billpanel" id="billpanel'+i+'" '+(openBill===i?'':'hidden')+'><div class="paypanel"><h3>Record a payment</h3><form data-action="pay:'+i+'"><div class="payfields"><label>Amount ($)<input name="amount" type="number" inputmode="decimal" min=".01" step=".01" required placeholder="0.00"></label><label>Payment date<input name="date" type="date" required value="'+today()+'"></label></div><p role="status" data-after-bill-payment="'+Math.round(cap*100)+'" '+(fixedPayoffBill(b)?'data-payoff-left':'')+'>After this payment: '+money(cap)+(fixedPayoffBill(b)?' left to pay off':' still owed')+'</p><label class="receiptlabel">📎 Attach receipt (optional)<input type="file" name="receipt" accept="image/*,application/pdf"></label><small class="muted">Test files only · photos automatically resized · PDF up to 500 KB · stored on this device</small><button class="primary" '+(remaining===0?'disabled':'')+'>Record payment</button><button type="button" class="secondary" data-fill="'+i+'">Pay remaining '+money(remaining)+'</button></form><details class="planedit"><summary>Edit planned payment</summary>'+form('plan:'+i,'<label>Planned payment ($)<input type="number" name="amount" min="0" step=".01" required value="'+(effectiveBillPlan(b).cents/100).toFixed(2)+'"></label><label>Planned pay date<input type="date" name="planDate" required value="'+esc(effectiveBillPlan(b).date||today())+'"></label>'+(recurringBillPlanEligible(b)?'<label><input type="checkbox" name="repeatPlan" checked> Use this amount and timing for future payments</label>':''),'Save plan')+'</details></div><div class="historypanel"><h3>Payment history</h3>'+(b.payments.length?b.payments.map((p,j)=>'<div class="historyrow"><span class="billbadge">✓</span><span class="billname">'+pretty(p.date)+'<small>Payment recorded</small></span><strong>'+money(p.amount)+'</strong>'+receipt(p)+attachmentEditor(i,j)+'<button type="button" data-undo="'+i+':'+j+'">Undo</button></div>').join(''):'<p class="muted">No payments recorded yet.</p>')+'</div></div></article>'}
+function billCard(b,i){let remaining=billOwedCents(b)/100,cap=billPaymentLimit(b)/100,pct=Math.max(0,Math.min(100,Math.round(100*paid(b)/(b.amount||1))));return '<article class="compactbill" style="border-left:6px solid '+(styleColor(b.accent)||billStatus(b).color)+'" data-priority="'+i+'"><div class="billheading">'+(s.billOrder==='priority'&&remaining>0?'<button class="grip" type="button" data-priorityhandle="'+i+'" aria-label="Move bill priority">⠿</button>':'')+'<button type="button" class="billbadge" data-iconopen="'+i+'" aria-label="Customize bill color or icon">'+billIcon(b)+'</button><span class="billname"><b>'+esc(b.name)+'</b><small>Due '+pretty(b.date)+'</small>'+(b.endDate&&!fixedPayoffBill(b)?'<small>Final payment: '+esc(b.endDate)+'</small>':'')+billScheduledPaymentLabel(b)+paidNextDue(b,remaining)+'</span></div>'+billAmountTiles(b,i,remaining)+(billsRecordedPayment?.bill===b&&b.payments.includes(billsRecordedPayment.payment)?'<p role="status">'+esc(money(billsRecordedPayment.payment.amount)+' recorded. '+money(remaining)+' remaining for the bill due '+pretty(b.date)+'.')+'</p>':'')+'<div style="background:'+billStatus(b).color+';color:#211821;border-radius:9px;padding:9px 12px;margin:8px 0;font-weight:700">'+(remaining===0?'✓ ':'⏰ ')+billStatus(b).label+'</div><div id="iconeditor'+i+'" hidden>'+iconEditor(b,i)+'</div><details id="bill-settings-'+i+'"><summary>Edit bill · payment link & payoff</summary>'+form('billsettings:'+i,'<label>Original billed amount<input name="amount" type="number" step=".01" value="'+b.amount+'"></label><small>Record payments below to update the remaining balance automatically.</small><label>Due date<input name="date" type="date" value="'+esc(b.date)+'"></label>'+recurrenceFields(b)+billAccountFundingFields(b)+billPayFields(b)+plannerStyleFields(b),'Save bill settings')+plannerRemoveButton('bills',i)+(b.nextCreated?'<small>Next cycle already created; edit that bill for future changes.</small>':'')+'</details>'+billArrangementOptions(b,i,remaining)+billDebtCatchUpView(b,i)+billSetAside(b,remaining)+(s.graph==='Progress circle'?'<div class="billring">'+ring('Paid',pct,'#9b78b8')+'</div>':'<progress max="100" value="'+pct+'"></progress>')+'<div class="billmeta"><span>'+money(paid(b))+' paid</span><span>'+b.payments.length+' payment'+(b.payments.length===1?'':'s')+' recorded</span></div>'+billAllocation(b)+'<div class="billactions"><button data-panel="payment:'+i+'">+ Payment</button><button data-panel="history:'+i+'">View history</button>'+billPayShortcut(b)+'</div>'+(safeBillPayUrl(b.billPayUrl)?'<small class="muted bill-pay-host">'+esc(new URL(b.billPayUrl).hostname)+'</small>':'')+'<div class="billpanel" id="billpanel'+i+'" '+(openBill===i?'':'hidden')+'><div class="paypanel"><h3>Record a payment</h3><form data-action="pay:'+i+'"><div class="payfields"><label>Amount ($)<input name="amount" type="number" inputmode="decimal" min=".01" step=".01" required placeholder="0.00"></label><label>Payment date<input name="date" type="date" required value="'+today()+'"></label></div><p role="status" data-after-bill-payment="'+Math.round(cap*100)+'" '+(fixedPayoffBill(b)?'data-payoff-left':'')+'>After this payment: '+money(cap)+(fixedPayoffBill(b)?' left to pay off':' still owed')+'</p>'+billAccountPaymentOption(b)+'<label class="receiptlabel">📎 Attach receipt (optional)<input type="file" name="receipt" accept="image/*,application/pdf"></label><small class="muted">Test files only · photos automatically resized · PDF up to 500 KB · stored on this device</small><button class="primary" '+(remaining===0?'disabled':'')+'>Record payment</button><button type="button" class="secondary" data-fill="'+i+'">Pay remaining '+money(remaining)+'</button></form><details class="planedit"><summary>Edit planned payment</summary>'+form('plan:'+i,'<label>Planned payment ($)<input type="number" name="amount" min="0" step=".01" required value="'+(effectiveBillPlan(b).cents/100).toFixed(2)+'"></label><label>Planned pay date<input type="date" name="planDate" required value="'+esc(effectiveBillPlan(b).date||today())+'"></label>'+(recurringBillPlanEligible(b)?'<label><input type="checkbox" name="repeatPlan" checked> Use this amount and timing for future payments</label>':''),'Save plan')+'</details></div><div class="historypanel"><h3>Payment history</h3>'+(b.payments.length?b.payments.map((p,j)=>'<div class="historyrow"><span class="billbadge">✓</span><span class="billname">'+pretty(p.date)+'<small>Payment recorded</small></span><strong>'+money(p.amount)+'</strong>'+receipt(p)+attachmentEditor(i,j)+'<button type="button" data-undo="'+i+':'+j+'">Undo</button></div>').join(''):'<p class="muted">No payments recorded yet.</p>')+'</div></div></article>'}
 let priorityDrag=null,prioritySelected=null;
 function movePriority(from,to){if(from===to)return;let item=s.bills.splice(from,1)[0];s.bills.splice(to,0,item);openBill=null;prioritySelected=null;save()}
 document.addEventListener('pointerdown',e=>{let h=e.target.closest('[data-priorityhandle]');if(!h)return;priorityDrag={i:+h.dataset.priorityhandle,x:e.clientX,y:e.clientY};h.setPointerCapture(e.pointerId)});
@@ -2962,6 +2962,23 @@ function savedAccountBalances(){
   const data=s.manualAccountBalances;
   return data&&typeof data==='object'&&!Array.isArray(data)?data:{};
 }
+function billAccountSnapshotKey(balance){
+  return Number.isSafeInteger(balance?.cents)&&schedulePhotoValidDate(balance.date)?
+    balance.snapshot||('legacy:'+balance.date+':'+balance.cents):'';
+}
+function billAccountAfterRecordedPayments(balance){
+  const key=billAccountSnapshotKey(balance);
+  if(!key)return balance;
+  const debits=(s.bills||[]).reduce((total,b)=>total+(b.payments||[]).reduce((sum,p)=>sum+
+    (p.billAccountSnapshot===key&&Number.isFinite(p.amount)?Math.round(p.amount*100):0),0),0);
+  return {...balance,cents:balance.cents-debits,recordedDebits:debits};
+}
+function billAccountPaymentOption(b){
+  const balance=savedAccountBalances().bills;
+  if(paidFromAccount(b)!=='bills'||!billAccountSnapshotKey(balance))return '';
+  return '<label class="bill-account-payment"><input type="checkbox" name="subtractBillAccount" checked> Subtract from my Bill account balance</label>'+
+    '<small>Uncheck if the balance you entered already includes this payment. Payments dated before that balance aren’t subtracted.</small>';
+}
 let accountEditorKey='',billAccountNotice='';
 function spendingSplitValues(p){
   const activeRule=p?.series&&p.date>=(s.spendingSplitRules?.[p.series]?.from||'9999-12-31')?s.spendingSplitRules[p.series]:null;
@@ -2993,7 +3010,7 @@ function houseAccountControls(balance){
     (next?'<p>Next planned deposit: <strong>'+money(next.amount)+'</strong> · '+pretty(next.date)+'</p>':'')+
     rules.map(rule=>'<details><summary>'+esc(rule.name)+' · '+money(rule.cents/100)+' · '+esc(rule.frequency)+'</summary>'+directDepositForm(rule,'house')+'</details>').join('')+
     '<details '+(!rules.length?'open':'')+'><summary>Add a scheduled deposit</summary>'+directDepositForm({},'house')+'</details>'+
-    '<h4>Current balance</h4><p>Enter what is in the bank now, not what you expect to come in.</p>'+
+    '<h4>Current balance</h4><p>Enter your actual balance. Saving it starts a new baseline, so earlier recorded payments won’t be subtracted again.</p>'+
     manualAccountBalanceForm('house','House account',balance);
 }
 let savingsScheduleAddAgain=false,savingsGoalNotice='',savingsGoalDepositIndex=-1;
@@ -3085,13 +3102,14 @@ function saveSpendingSplit(index,fields){
 function manualAccountCard(key,label,emoji,color,entry){
   const exists=Number.isSafeInteger(entry?.cents);
   const spending=key==='spending'?spendingThisWeek():null;
-  const bills=key==='bills'?billAccountProjection(entry,today()):null;
+  const tracking=key==='bills'?billAccountAfterRecordedPayments(entry):entry;
+  const bills=key==='bills'?billAccountProjection(tracking,today()):null;
   const spendingPlan=!!spending?.rows.length;
-  const shown=exists?money(entry.cents/100):spendingPlan?money(Math.abs(spending.total)):'No balance entered';
+  const shown=exists?money(tracking.cents/100):spendingPlan?money(Math.abs(spending.total)):'No balance entered';
   const small=x=>'<small style="display:block">'+esc(x)+'</small>';
   return '<button type="button" class="tile" style="background:'+color+';text-align:left;width:100%" data-account-card="'+key+'" aria-controls="account-card-editor" aria-expanded="'+String(accountEditorKey===key)+'"><span aria-hidden="true">'+emoji+' </span>'+esc(label)+
     '<strong>'+esc(shown)+'</strong>'+
-    (exists&&schedulePhotoValidDate(entry.date)?small('Bank balance as of '+pretty(entry.date)):'')+
+    (exists&&schedulePhotoValidDate(entry.date)?small(tracking.recordedDebits?'After recorded payments · bank balance entered '+pretty(entry.date):'Bank balance entered '+pretty(entry.date)):'')+
     (spendingPlan?small((exists?money(Math.abs(spending.total))+' ':'')+(spending.total<0?'short in this week’s plan':'Planned into Spending this week')):'')+
     (key==='bills'?(bills?.topUp?'<span class="peach-shortfall">Add '+esc(money(bills.firstTopUp/100))+' by '+esc(pretty(bills.firstShort))+'</span>'+(bills.topUp>bills.firstTopUp?small(money(bills.topUp/100)+' total over the next 7 days'):''):bills?small('Projected after bills: '+money(bills.end/100)):small('Update today’s balance to check for a shortage')):'')+'</button>';
 }
@@ -3210,12 +3228,12 @@ function billAccountEditor(balance){
   const rules=directBillSchedules();
   return '<h3 id="account-card-title" tabindex="-1">Edit Bill account</h3>'+
     (billAccountNotice?'<p role="status">'+esc(billAccountNotice)+'</p>':'')+
-    '<button type="button" data-moneysection="Bills">Open all bills</button>'+billAccountProjectionView(balance)+billAccountPaydayOutlook()+'<h4>Scheduled deposits</h4>'+
+    '<button type="button" data-moneysection="Bills">Open all bills</button>'+billAccountProjectionView(billAccountAfterRecordedPayments(balance))+billAccountPaydayOutlook()+'<h4>Scheduled deposits</h4>'+
     rules.map(rule=>'<details><summary>'+esc(rule.name)+' · '+money(rule.cents/100)+' · '+esc(rule.frequency)+'</summary>'+directDepositForm(rule)+'</details>').join('')+
     '<details '+(!rules.length?'open':'')+'><summary>Add a scheduled deposit</summary>'+directDepositForm()+'</details>'+
     (legacy.length?'<details><summary>Deposits already planned from paychecks</summary>'+legacy.map(({p})=>'<p>'+esc(p.name)+' · '+money(checkBillsDeposit(p))+' · '+pretty(p.date)+'</p>').join('')+'<p>To change one here, add a schedule and select that paycheck. Peach won’t count both.</p></details>':'')+
     '<h4>Current balance</h4><p>Enter what is in the bank now, not what you expect to come in.</p>'+
-    manualAccountBalanceForm('bills','Bill account',balance);
+    manualAccountBalanceForm('bills','Bill account',billAccountAfterRecordedPayments(balance));
 }
 function saveDirectDeposit(id,fields,account='bills'){
   const schedules=account==='house'?directHouseSchedules():account==='savings'?directSavingsSchedules():directBillSchedules();
@@ -3251,7 +3269,7 @@ function saveAccountCardBalance(key,value){
   if(Number.isNaN(cents))return alert('Enter a balance, use 0, or leave it blank.');
   const balances={...savedAccountBalances()};
   if(cents===null)delete balances[key];
-  else if(key==='bills'||balances[key]?.cents!==cents||!schedulePhotoValidDate(balances[key]?.date))balances[key]={cents,date:today()};
+  else if(key==='bills'||balances[key]?.cents!==cents||!schedulePhotoValidDate(balances[key]?.date))balances[key]={cents,date:today(),...(key==='bills'?{snapshot:crypto.randomUUID()}:{})};
   const pending={...s,manualAccountBalances:balances};
   try{localStorage.setItem('peach-web-test',JSON.stringify(pending))}
   catch{return alert('Balance wasn’t saved. Your old balance was kept.')}
@@ -6448,7 +6466,7 @@ document.addEventListener('submit',async e=>{e.preventDefault();let f=Object.fro
 const arrears=b.reportedPastDue?.additional?Math.min(n,enteredPastDueRemaining(b)/100):0;
 const currentPlan=arrears>0&&schedulePhotoValidDate(b.date)&&(!b.planDate||b.planDate>=b.date)&&oldPlan<=b.amount;
 const planApplied=Math.min(oldPlan,currentPlan?Math.max(0,n-arrears):n);
-let payment={amount:n,date:f.date,receipt:attachment,planApplied};b.payments.push(payment);b.plan=Math.max(0,Math.round((oldPlan-planApplied)*100)/100);
+let payment={amount:n,date:f.date,receipt:attachment,planApplied};const balance=savedAccountBalances().bills,key=billAccountSnapshotKey(balance);if(f.subtractBillAccount==='on'&&paidFromAccount(b)==='bills'&&key&&schedulePhotoValidDate(f.date)&&f.date>=balance.date&&f.date<=today())payment.billAccountSnapshot=key;b.payments.push(payment);b.plan=Math.max(0,Math.round((oldPlan-planApplied)*100)/100);
 let left=n,arrearsLeft=arrears;payment.checkApplied=[];
 for(let p of (s.checks||[]).slice().sort((a,b)=>a.date.localeCompare(b.date))){
   const v=Number(p.allocations?.[b.uid]||0),future=arrears>0&&schedulePhotoValidDate(b.date)&&p.date>=b.date;
