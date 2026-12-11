@@ -1315,11 +1315,11 @@ function billAmountTiles(b,i,remaining,editable=true){
     (fixedPayoffBill(b)?'<div class="tile">Total still owed<strong>'+money(payoffRemaining(b))+'</strong><small>'+money(remaining)+' left on this payment</small></div>':tile('Remaining balance',money(remaining)))+'</div>';
 }
 function billDebtCatchUpView(b,i){
-  if(!b.loan&&b.payoffAmount==null&&!b.leaseSnapshot)return '';
+  if(!b.loan&&b.payoffAmount==null&&!b.leaseSnapshot&&!b.reportedPastDue?.additional)return '';
   const row=debtOverview().rows.find(x=>debtRecordKey(x.b,x.index)===debtRecordKey(b,i));
   if(!row||row.index!==i)return '';
   const x=debtCatchUpData(b,i);
-  return (x.rows.length>0?'<p>Past due across this loan: <strong>'+money(x.unpaid/100)+'</strong></p>':'')+
+  return (x.unpaid>0?'<p>Past due on this debt: <strong>'+money(x.unpaid/100)+'</strong></p>':'')+
     '<button type="button" data-debt-from-bill="'+i+'">Open payoff &amp; catch-up in Debt</button>';
 }
 document.addEventListener('click',event=>{
@@ -2515,12 +2515,15 @@ function debtCatchUpData(b,index,day=today()){
   const charges=s.debtCatchup&&Object.hasOwn(s.debtCatchup,key)?s.debtCatchup[key]:null;
   const schedule=s.bills.map((bill,i)=>{const billed=Math.round(bill.amount*100)+(bill.reportedPastDue?.additional?bill.reportedPastDue.cents:0),recorded=Math.round(paid(bill)*100);return {bill,i,billed,recorded,left:billOwedCents(bill)};})
     .filter(x=>!x.bill.removed&&!x.bill.statementSuperseded&&x.bill.date&&debtRecordKey(x.bill,x.i)===key)
-    .sort((a,z)=>a.bill.date.localeCompare(z.bill.date)||a.i-z.i);
+    .sort((a,z)=>savedBillDateOrder(a.bill,z.bill)||a.i-z.i);
   const rows=schedule.filter(x=>x.bill.date<day&&x.left>0);
   const next=schedule.find(x=>x.bill.date>=day&&x.left>0);
-  const unpaid=rows.reduce((sum,x)=>sum+x.left,0);
+  const earlierOnUpcoming=schedule.filter(x=>x.bill.date>=day&&x.left>0).map(x=>({...x,past:billPastDueCents(x.bill,day)})).filter(x=>x.past>0);
+  const unpaid=rows.reduce((sum,x)=>sum+x.left,0)+earlierOnUpcoming.reduce((sum,x)=>sum+x.past,0);
+  const paidEntries=schedule.flatMap(x=>(x.bill.payments||[]).filter(p=>schedulePhotoValidDate(p.date)&&Number.isFinite(Number(p.amount))&&Number(p.amount)>0).map(p=>({date:p.date,amount:Number(p.amount),billDate:x.bill.date,i:x.i})))
+    .sort((a,z)=>z.date.localeCompare(a.date));
   const fees=(Number.isSafeInteger(charges?.cents)&&charges.cents>=0)?charges.cents:null;
-  return {rows,next,unpaid,fees,feeDate:charges?.date||'',total:unpaid+(fees??0)};
+  return {rows,next,earlierOnUpcoming,paidEntries,unpaid,fees,feeDate:charges?.date||'',total:unpaid+(fees??0)};
 }
 let debtPayReturn=false,debtChargeNotice=null;
 function debtCatchUpView(b,index){
@@ -2528,9 +2531,11 @@ function debtCatchUpView(b,index){
   const amounts=a=>billAmountTiles(a.bill,a.i,a.left/100,false)+'<p>'+money(a.recorded/100)+' paid <button type="button" data-record-debt-payment="'+a.i+'">Record payment</button></p>';
   return '<section class="item" aria-label="Payments and catch-up for this debt"><h4>Payments & catch-up</h4>'+
     '<div class="grid">'+tile('Past due in Peach',money(x.unpaid/100))+
-    (x.rows.length||x.fees>0?tile('Catch-up estimate*',money(x.total/100)):'')+'</div>'+
+    (x.unpaid>0||x.fees>0?tile('Catch-up estimate*',money(x.total/100)):'')+'</div>'+
     (x.rows.length?'<ul>'+x.rows.map(a=>'<li><strong>Past due · '+pretty(a.bill.date)+'</strong>'+amounts(a)+'</li>').join('')+'</ul>':'')+
+    (x.earlierOnUpcoming.length?'<ul>'+x.earlierOnUpcoming.map(a=>'<li>'+money(a.past/100)+' past due on the bill due '+esc(pretty(a.bill.date))+'</li>').join('')+'</ul>':'')+
     (x.next?'<p><strong>Next unpaid bill · '+pretty(x.next.bill.date)+'</strong></p>'+amounts(x.next):'')+
+    (x.paidEntries.length?'<details><summary>Payments recorded in Bills ('+x.paidEntries.length+')</summary><ul>'+x.paidEntries.map(p=>'<li>'+esc(pretty(p.date))+' · '+money(p.amount)+(schedulePhotoValidDate(p.billDate)?' · Bill due '+esc(pretty(p.billDate)):'')+'</li>').join('')+'</ul><small>This is payment history, not a lender-confirmed principal reduction.</small></details>':'')+
     (x.fees===null?'':('<p>Lender charges not in these bills: <strong>'+money(x.fees/100)+'</strong>'+(x.feeDate?' · entered '+pretty(x.feeDate):'')+'</p>'))+
     '<details><summary>Enter or update unpaid lender charges</summary><form data-action="debt-catchup-fee:'+index+'">'+
     '<label>Late fees or other charges not already in your bills<input type="number" name="amount" min="0" max="9999999.99" step=".01" inputmode="decimal" value="'+(x.fees===null?'':(x.fees/100).toFixed(2))+'"></label>'+
@@ -2565,7 +2570,7 @@ document.addEventListener('click',event=>{
 function debtOverview(){
   const groups=new Map();
   for(const [index,b] of s.bills.entries()){
-    if(b.removed||b.statementSuperseded||(!b.loan&&b.payoffAmount==null&&!b.leaseSnapshot))continue;
+    if(b.removed||b.statementSuperseded||(!b.loan&&b.payoffAmount==null&&!b.leaseSnapshot&&!b.reportedPastDue?.additional))continue;
     const key=debtRecordKey(b,index);
     const old=groups.get(key);
     if(!old||b.date>old.b.date)groups.set(key,{b,index});
