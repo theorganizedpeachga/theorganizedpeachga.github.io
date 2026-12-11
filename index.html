@@ -554,9 +554,10 @@ function homeAgendaRows(day){
   const tasks=activePlannerItems(s.lists).filter(x=>x.date===day&&!x.grocery&&(!isAgendaCall(x)||!existingCalls.has(key(x))))
     .map(x=>({...x,agendaKind:isAgendaCall(x)?'Call':x.visit?'Route stop':'To-do',target:'Lists'}));
   const care=activePlannerItems(s.care).filter(x=>x.date===day&&!rxReminderPaused(x))
-    .map(x=>({...x,agendaKind:isAgendaCall(x)?'Call':/refill/i.test(x.name||'')?'Refill':'Care reminder',target:'Care'}));
+    .map(x=>({...x,agendaKind:isAgendaCall(x)?'Call':/refill/i.test(x.name||'')?'Refill':'Care reminder',target:'Care',petId:petForFulfillment(x)}));
+  const pets=petCareEntries().filter(item=>item.date===day).map(item=>({...item,agendaKind:'Pet care',target:'Care'}));
   const refills=medicationRefillsForDate(day).map(x=>({...x,agendaKind:isAgendaCall(x)?'Call':'Refill',target:'Care'}));
-  return [...calendar,...tasks,...care,...refills].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||String(a.name).localeCompare(String(b.name)));
+  return [...calendar,...tasks,...care,...pets,...refills].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||String(a.name).localeCompare(String(b.name)));
 }
 function nextHomeAgendaRow(rows,now){
   return rows.find(x=>!x.done&&/^\d{2}:\d{2}$/.test(x.time||'')&&x.time>=now);
@@ -642,7 +643,7 @@ function homeAgendaView(day){
   const next=nextHomeAgendaRow(rows,String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0'));
   const pending=rows.filter(x=>!x.done).length;
   const line=x=>'<li style="margin:6px 0"><button type="button" class="billrow glance-row planner-tinted"'+plannerAccent(x)+' '+
-    (Number.isInteger(x.plannedBill)?'data-calbill="'+x.plannedBill+'"':x.target==='Calendar'?'data-home-date="'+esc(day)+'"':'data-page="'+x.target+'"')+'><span><strong>'+plannerItemLabel(x)+'</strong><small>'+
+    (x.petId?'data-open-care-pet="'+esc(x.petId)+'"':Number.isInteger(x.plannedBill)?'data-calbill="'+x.plannedBill+'"':x.target==='Calendar'?'data-home-date="'+esc(day)+'"':'data-page="'+x.target+'"')+'><span><strong>'+plannerItemLabel(x)+'</strong><small>'+
     esc([x.time?routeClock(routeClockMinutes(x.time)):'Anytime',x.agendaKind,x.location,x.person,x.done?'Done':''].filter(Boolean).join(' · '))+'</small></span></button>'+agendaDepartureControls(x)+'</li>';
   const list=group=>'<ol style="list-style:none;padding:0">'+group.map(line).join('')+'</ol>';
   const stops=dayRouteStops(day);
@@ -704,8 +705,10 @@ function todayAtAGlance(){
   return '<section aria-labelledby="today-glance"><h2 id="today-glance">Today at a glance</h2><div class="glance-grid">'+
     group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),'No unpaid bills due this payday week',(billPlans?'<div style="margin-top:10px;padding-top:8px;border-top:1px solid currentColor">'+billPlans+'</div>':'')+'<button type="button" data-moneysection="Bills">Open all bills</button>')+
     (earlier.length?group('pastBills','Past due from earlier weeks',earlier,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),''):'')+
-    group('care','Past-due care reminders',care,item=>row(item,'data-page="Care"',
+    group('care','Past-due care reminders',care,item=>row(item,petForFulfillment(item)?'data-open-care-pet="'+esc(petForFulfillment(item))+'"':'data-page="Care"',
       [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No past-due care reminders')+
+    group('petCare','Pet care due today or overdue',petCareEntries().filter(item=>!item.done&&item.date<=date).sort((a,b)=>a.date.localeCompare(b.date)),
+      item=>row(item,'data-open-care-pet="'+esc(item.petId)+'"',when(item)),'No pet care due today or overdue')+
     '</div></section>';
 }
 document.addEventListener('click',event=>{
@@ -2097,7 +2100,8 @@ function calendarBillAmounts(entry){
   return facts.length?'<div class="cal-bill-facts">'+facts.map(f=>'<span>'+esc(f)+'</span>').join('')+'</div>':'';
 }
 function calendarEntryTools(entry){
-  if(entry.fulfillmentId)return rxFulfillmentContactView(rxFulfillmentPharmacy(entry))+rxFulfillmentControls(entry)+' <button type="button" data-page="Care">Open Care to reschedule</button>';
+  if(entry.petId&&!entry.medication&&!entry.fulfillmentId)return petCareButton(entry.petId,'Open pet profile');
+  if(entry.fulfillmentId)return rxFulfillmentContactView(rxFulfillmentPharmacy(entry))+rxFulfillmentControls(entry)+(entry.petId?petCareButton(entry.petId,'Open pet to reschedule'):' <button type="button" data-page="Care">Open Care to reschedule</button>');
   if(entry.kind==='Payment recorded')return '<button type="button" data-calbill="'+entry.bill+'">Open bill history</button>';
   if(entry.kind==='Planned payment'){
     const planned=s.bills[entry.plannedBill];
@@ -2296,7 +2300,7 @@ document.addEventListener('click',async event=>{
 });
 const calendarFilterLabels={availability:'Work & time away',vehicle:'Vehicle maintenance',events:'Events & appointments',bills:'Bills',care:'Care & refills',meals:'Meals',chores:'Chores'};
 const calendarCategory=entry=>entry.bill!==undefined||entry.kind==='Planned payment'?'bills':isCalendarAvailability(entry.kind)?'availability':entry.source||
-  ({Meal:'meals',Chore:'chores','Vehicle service':'vehicle'})[entry.kind];
+  ({Meal:'meals',Chore:'chores',Care:'care','Vehicle service':'vehicle'})[entry.kind];
 const isCalendarAvailability=kind=>kind==='Work shift'||kind==='Unavailable'||kind==='Family vacation';
 const isCalendarAway=kind=>kind==='Unavailable'||kind==='Family vacation';
 function calendarFamilyAway(date){
@@ -2638,7 +2642,7 @@ function calendarMonthDayCell(key,day,items,colors){
     (chips.length?'<span class="cal-day-count" aria-hidden="true">'+(chips.length>99?'99+':chips.length)+'</span>':'')+
     '<span class="cal-chip-stack" aria-hidden="true">'+chips.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+(styleColor(x.accent)?';box-shadow:inset 0 -3px '+styleColor(x.accent):'')+'">'+plannerItemLabel(x,x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(chips.length>3?'<small>+'+(chips.length-3)+'</small>':'')+'</span></button>';
 }
-function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=combineCalendarBillEntries([...calendarEventEntries(calMonth),...vehicleCalendarEntries(calMonth),...projectedQuarterlyBills(calMonth),...datedPaymentsOnCalendar(),...recordedBillPaymentsOnCalendar(calMonth),...s.bills.flatMap((b,i)=>{const owed=billOwedCents(b);if(b.removed||(fixedPayoffBill(b)&&!owed&&!paid(b)))return [];let a=[{name:b.name+' · '+money(owed?owed/100:Math.min(fixedPayoffPaymentCents(b)/100,paid(b))),date:b.date,kind:'Bill',bill:i,accent:b.accent,emoji:b.emoji,done:!owed,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&owed){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).filter(({item})=>!rxReminderPaused(item)).map(({item,index})=>({...item,kind:'Care',source:'care',index})),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])]).filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false&&(!s.calendarPerson||entry.kind==='Family vacation'||householdNameKey(entry.person||'')===householdNameKey(s.calendarPerson)));let colors={Bill:'#f6b3a0','Planned payment':'#ffe7c6',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarCountdowns()+calendarPersonFilter()+calendarFilters()+calendarAvailabilityLegend(entries.filter(x=>x.date?.startsWith(calMonth)))+schedulePhotoView(calDay)+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key);h+=calendarMonthDayCell(key,n,items,colors)}h+='</div><p class="muted cal-month-help">Tap a date to see its full list below. A badge shows how many entries are on that day.</p><h3 id="peach-selected-calendar-day">'+pretty(calDay)+'</h3>'+(!entries.some(x=>x.date===calDay)?'<p class="muted">Nothing scheduled for this day.</p>':'')+(calendarRecordedPaymentNotice?'<p role="status">'+esc(calendarRecordedPaymentNotice)+'</p>':'')+calendarRemovalView(calDay)+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry'+(isCalendarAvailability(x.kind)?' calendar-availability-entry':'')+'" style="background:'+(isCalendarAvailability(x.kind)?'#fffafc':x.color||colors[x.kind]||colors.Event)+(isCalendarAvailability(x.kind)?';--availability-color:'+(x.kind==='Family vacation'?'#745594':familyProfile(x.person||'').color):styleColor(x.accent)?';border-left:5px solid '+styleColor(x.accent):'')+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time+(x.endTime?'–'+x.endTime:'')):'')+'</small><strong>'+plannerItemLabel(x)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+calendarBillAmounts(x)+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+'<button data-page="Care">Open medication schedules</button>':'')+(x.vehicleId?'<button type="button" data-open-vehicle="'+esc(x.vehicleId)+'">Open vehicle history</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option><option>Work shift</option><option>Unavailable</option><option>Family vacation</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Start time (optional)<input type="time" name="time"></label><label>End time (optional)<input type="time" name="endTime"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+calendarRepeatFields()+availabilityThroughField()+countdownField()+householdPersonField(),'Add to calendar')+'</details>'+vehicleMaintenanceView();return h}
+function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=combineCalendarBillEntries([...calendarEventEntries(calMonth),...vehicleCalendarEntries(calMonth),...projectedQuarterlyBills(calMonth),...datedPaymentsOnCalendar(),...recordedBillPaymentsOnCalendar(calMonth),...s.bills.flatMap((b,i)=>{const owed=billOwedCents(b);if(b.removed||(fixedPayoffBill(b)&&!owed&&!paid(b)))return [];let a=[{name:b.name+' · '+money(owed?owed/100:Math.min(fixedPayoffPaymentCents(b)/100,paid(b))),date:b.date,kind:'Bill',bill:i,accent:b.accent,emoji:b.emoji,done:!owed,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&owed){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).filter(({item})=>!rxReminderPaused(item)).map(({item,index})=>({...item,kind:'Care',source:'care',index,petId:petForFulfillment(item)})),...petCareEntries(),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])]).filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false&&(!s.calendarPerson||entry.kind==='Family vacation'||householdNameKey(entry.person||'')===householdNameKey(s.calendarPerson)));let colors={Bill:'#f6b3a0','Planned payment':'#ffe7c6',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarCountdowns()+calendarPersonFilter()+calendarFilters()+calendarAvailabilityLegend(entries.filter(x=>x.date?.startsWith(calMonth)))+schedulePhotoView(calDay)+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key);h+=calendarMonthDayCell(key,n,items,colors)}h+='</div><p class="muted cal-month-help">Tap a date to see its full list below. A badge shows how many entries are on that day.</p><h3 id="peach-selected-calendar-day">'+pretty(calDay)+'</h3>'+(!entries.some(x=>x.date===calDay)?'<p class="muted">Nothing scheduled for this day.</p>':'')+(calendarRecordedPaymentNotice?'<p role="status">'+esc(calendarRecordedPaymentNotice)+'</p>':'')+calendarRemovalView(calDay)+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry'+(isCalendarAvailability(x.kind)?' calendar-availability-entry':'')+'" style="background:'+(isCalendarAvailability(x.kind)?'#fffafc':x.color||colors[x.kind]||colors.Event)+(isCalendarAvailability(x.kind)?';--availability-color:'+(x.kind==='Family vacation'?'#745594':familyProfile(x.person||'').color):styleColor(x.accent)?';border-left:5px solid '+styleColor(x.accent):'')+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time+(x.endTime?'–'+x.endTime:'')):'')+'</small><strong>'+plannerItemLabel(x)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+calendarBillAmounts(x)+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+(x.petId?petCareButton(x.petId,'Open pet medications'):'<button data-page="Care">Open medication schedules</button>'):'')+(x.vehicleId?'<button type="button" data-open-vehicle="'+esc(x.vehicleId)+'">Open vehicle history</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option><option>Work shift</option><option>Unavailable</option><option>Family vacation</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Start time (optional)<input type="time" name="time"></label><label>End time (optional)<input type="time" name="endTime"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+calendarRepeatFields()+availabilityThroughField()+countdownField()+householdPersonField(),'Add to calendar')+'</details>'+vehicleMaintenanceView();return h}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-calday],[data-calstep],[data-calbill],[data-calseries],[data-calendar-colors]');if(!b)return;if(b.hasAttribute('data-calendar-colors')){page='Home';render();const settings=$('family-settings');if(settings){settings.open=true;settings.scrollIntoView({block:'start'});}}else if(b.dataset.calseries){calDay=b.dataset.calseries;calMonth=calDay.slice(0,7);render()}else if(b.dataset.calday){calDay=b.dataset.calday;render()}else if(b.dataset.calstep){let d=new Date(calMonth+'-01T12:00:00');d.setMonth(d.getMonth()+Number(b.dataset.calstep));calMonth=dateKey(d).slice(0,7);calDay=calMonth+'-01';render()}else{page='Money';moneySection='Bills';openBill=Number(b.dataset.calbill);render();document.getElementById('billpanel'+openBill)?.scrollIntoView({block:'center'})}});
 let selectedCheck=0;
 let weekOffset=0;
@@ -3935,9 +3939,160 @@ function medicationPhoneNumber(value){
   const raw=String(value||'').trim(), digits=raw.replace(/[().\s-]/g,'');
   return /^\+?\d{7,15}$/.test(digits)?digits:'';
 }
-function medicationFields(item={}){
+let selectedCareSection='People',openCarePet='',petCareNotice='';
+const petReminderKinds=['Vet visit','Vaccination','Grooming','Flea & tick','Heartworm prevention','Other'];
+const petForFulfillment=item=>(s.medicationPlans||[]).find(med=>med.id===item.fulfillmentMedicationId)?.petId;
+const carePets=()=>Array.isArray(s.pets)?s.pets:[];
+const petCareFind=id=>carePets().find(pet=>pet.id===id);
+function petCareInput(key,label,value='',attributes=''){
+  return '<label>'+label+'<input name="'+key+'" value="'+esc(value)+'" '+attributes+'></label>';
+}
+function petProfileFields(pet={}){
+  return petCareInput('name','Pet name',pet.name,'required maxlength="160"')+
+    petCareInput('species','Type of pet',pet.species,'list="peach-pet-species" required maxlength="80"')+
+    petCareInput('allergies','Allergies / known reactions',pet.allergies,'maxlength="500"')+
+    petCareInput('vet','Vet or clinic',pet.vet,'maxlength="160"')+
+    petCareInput('vetPhone','Vet phone',pet.vetPhone,'type="tel" maxlength="30"')+
+    petCareInput('food','Food or supplies to buy',pet.food,'maxlength="160"')+
+    '<label>Notes<textarea name="notes" maxlength="2000">'+esc(pet.notes||'')+'</textarea></label>';
+}
+function petReminderFields(item={}){
+  return '<label>Type<select name="kind">'+petReminderKinds.map(kind=>'<option'+(kind===item.kind?' selected':'')+'>'+esc(kind)+'</option>').join('')+'</select></label>'+
+    petCareInput('name','Reminder title (optional)',item.name,'maxlength="160"')+
+    petCareInput('date','Date',item.date||today(),'type="date" required')+
+    petCareInput('time','Time (optional)',item.time,'type="time"')+
+    petCareInput('notes','Notes',item.notes,'maxlength="500"');
+}
+function petCareAttachment(item,pet){
+  return '<li>'+esc(item.name)+' <button type="button" data-pet-attachment="'+esc(pet.id+':'+item.id)+'">Open</button>'+
+    ' <button type="button" data-pet-remove-file="'+esc(pet.id+':'+item.id)+'">Remove</button></li>';
+}
+function petCareView(){
+  return '<section aria-label="Pet care">'+(petCareNotice?'<p role="status">'+esc(petCareNotice)+'</p>':'')+
+    '<datalist id="peach-pet-species"><option>Dog</option><option>Cat</option><option>Bird</option><option>Fish</option><option>Rabbit</option><option>Reptile</option><option>Other</option></datalist>'+
+    '<details class="item"><summary>＋ Add pet</summary>'+form('pet-profile',petProfileFields(),'Save pet')+'</details>'+
+    (carePets().length?'':'<p>Add a pet to track their care.</p>')+carePets().map(pet=>{
+      const medications=(s.medicationPlans||[]).filter(item=>item.petId===pet.id&&!medicationIsArchived(item));
+      const reminders=(pet.reminders||[]).slice().sort((a,b)=>a.date.localeCompare(b.date));
+      return '<details class="item"'+(pet.id===openCarePet?' open':'')+'><summary data-pet-summary="'+esc(pet.id)+'">'+esc(pet.name)+' · '+esc(pet.species)+'</summary>'+
+        (pet.allergies?'<p><strong>Allergies:</strong> '+esc(pet.allergies)+'</p>':'')+
+        medicationContact('Vet',pet.vet,pet.vetPhone)+(pet.notes?'<p>'+esc(pet.notes)+'</p>':'')+
+        '<details><summary>Edit profile</summary>'+form('pet-profile:'+pet.id,petProfileFields(pet),'Save pet')+'</details>'+
+        '<h3>Medications</h3><details><summary>＋ Add medication</summary>'+
+        form('medication-plan::'+pet.id,medicationFields({},pet),'Save medication')+'</details>'+
+        medications.map(medicationRecordCard).join('')+medicationArchiveControls(pet.id)+
+        '<h3>Care reminders</h3><details><summary>＋ Add reminder</summary>'+
+        form('pet-reminder:'+pet.id,petReminderFields(),'Save reminder')+'</details>'+
+        reminders.map(item=>'<article class="item"><label><input type="checkbox" data-pet-check="'+esc(pet.id+':'+item.id)+'"'+(item.done?' checked':'')+'> '+esc(item.name||item.kind)+'</label>'+
+          '<p>'+esc(pretty(item.date))+(item.time?' · '+esc(routeClock(routeClockMinutes(item.time))):'')+'</p>'+
+          (item.notes?'<p>'+esc(item.notes)+'</p>':'')+
+          '<details><summary>Edit reminder</summary>'+form('pet-reminder:'+pet.id+':'+item.id,petReminderFields(item),'Save reminder')+
+          '<button type="button" data-pet-remove-reminder="'+esc(pet.id+':'+item.id)+'">Remove reminder</button></details></article>').join('')+
+        '<h3>Records &amp; attachments</h3>'+
+        ((pet.attachments||[]).length?'<ul>'+pet.attachments.map(item=>petCareAttachment(item,pet)).join('')+'</ul>':'')+
+        form('pet-file:'+pet.id,'<label>Vet record, vaccine card, or other file<input type="file" name="attachment" accept="image/jpeg,image/png,image/webp,application/pdf" required></label>','Save attachment')+
+        '<h3>Food &amp; supplies</h3>'+
+        form('pet-shopping:'+pet.id,petCareInput('name','Item',pet.food,'required maxlength="160"'),'Add to shopping list')+
+        '</details>';
+    }).join('')+'</section>';
+}
+function careSectionControls(){
+  return '<div class="chore-period-controls" role="group" aria-label="Care profiles">'+['People','Pets'].map(section=>
+    '<button type="button" data-care-section="'+section+'" aria-pressed="'+(selectedCareSection===section)+'">'+section+'</button>').join('')+'</div>';
+}
+function openPetCare(id){
+  selectedCareSection='Pets';openCarePet=id;page='Care';render();window.scrollTo(0,0);
+}
+function petCareEntries(){
+  return carePets().flatMap(pet=>(pet.reminders||[]).map(item=>({...item,kind:'Care',petId:pet.id,
+    name:(item.name||item.kind)+' · '+pet.name})));
+}
+function petCareButton(petId,label){
+  return '<button type="button" data-open-care-pet="'+esc(petId)+'">'+label+'</button>';
+}
+function savePetState(pending,id,message){
+  try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}
+  catch{return alert('Could not save this change on this device.');}
+  s=pending;openCarePet=id;petCareNotice=message;render();
+}
+function commitCarePet(pet,message){
+  const pets=petCareFind(pet.id)?carePets().map(item=>item.id===pet.id?pet:item):[...carePets(),pet];
+  savePetState({...s,pets},pet.id,message);
+}
+async function savePetCare(action,id,recordId,fields){
+  const pet=petCareFind(id);
+  if(action==='pet-profile'){
+    if(id&&!pet)return;
+    const details=Object.fromEntries(['name','species','allergies','vet','vetPhone','food','notes'].map(key=>[key,fields[key].trim()]));
+    if(!details.name||!details.species)return alert('Enter your pet’s name and type.');
+    if(details.vetPhone&&!medicationPhoneNumber(details.vetPhone))return alert('Enter a valid vet phone number.');
+    const updated={...pet,...details,id:pet?.id||crypto.randomUUID()};
+    const pets=pet?carePets().map(item=>item.id===id?updated:item):[...carePets(),updated];
+    const medicationPlans=(s.medicationPlans||[]).map(item=>item.petId===id&&id?{...item,person:details.name}:item);
+    return savePetState({...s,pets,medicationPlans},updated.id,'Pet profile saved.');
+  }
+  if(!pet)return;
+  if(action==='pet-shopping'){
+    const name=fields.name.trim();
+    if(!name)return alert('Enter an item to add.');
+    const date=today();
+    groceryViewDate=date;
+    return savePetState({...s,lists:[...s.lists,{name,date,grocery:true,done:false}]},id,name+' added to this week’s shopping list.');
+  }
+  if(action==='pet-reminder'){
+    if(!schedulePhotoValidDate(fields.date)||!petReminderKinds.includes(fields.kind))return alert('Choose a reminder type and valid date.');
+    const reminders=pet.reminders||[],previous=reminders.find(item=>item.id===recordId);
+    if(recordId&&!previous)return;
+    const record={id:recordId||crypto.randomUUID(),name:fields.name.trim(),kind:fields.kind,date:fields.date,
+      time:fields.time,notes:fields.notes.trim(),done:previous?.done||false};
+    return commitCarePet({...pet,reminders:previous?reminders.map(item=>item.id===recordId?record:item):[...reminders,record]},'Reminder saved.');
+  }
+  const file=fields.attachment;
+  if(!file?.size||file.size>500000||!['image/jpeg','image/png','image/webp','application/pdf'].includes(file.type))
+    return alert('Choose a JPG, PNG, WebP, or PDF under 500 KB.');
+  let attachment;
+  try{attachment=await readReceipt(file);}catch{return alert('Could not read the attachment.');}
+  const current=petCareFind(id);
+  if(current)commitCarePet({...current,attachments:[...(current.attachments||[]),attachment]},'Attachment saved.');
+}
+document.addEventListener('click',event=>{
+  const summary=event.target.closest('[data-pet-summary]');
+  if(summary)openCarePet=summary.parentElement.open?'':summary.dataset.petSummary;
+  const target=event.target.closest('[data-care-section],[data-open-care-pet],[data-pet-attachment],[data-pet-remove-file],[data-pet-remove-reminder]');
+  if(!target)return;
+  if(target.dataset.careSection){selectedCareSection=target.dataset.careSection;render();return;}
+  if(target.dataset.openCarePet){openPetCare(target.dataset.openCarePet);return;}
+  const [petId,id]=(target.dataset.petAttachment||target.dataset.petRemoveFile||target.dataset.petRemoveReminder).split(':');
+  const pet=petCareFind(petId);
+  if(!pet)return;
+  if(target.dataset.petRemoveReminder){
+    if(confirm('Remove this reminder?'))commitCarePet({...pet,reminders:(pet.reminders||[]).filter(item=>item.id!==id)},'Reminder removed.');
+    return;
+  }
+  const attachment=(pet.attachments||[]).find(item=>item.id===id);
+  if(!attachment)return;
+  if(target.dataset.petRemoveFile){
+    if(confirm('Remove '+attachment.name+'?'))commitCarePet({...pet,attachments:pet.attachments.filter(item=>item.id!==id)},'Attachment removed.');
+    return;
+  }
+  const parts=attachment.data.match(/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);
+  if(!parts)return alert('This attachment could not be opened.');
+  const bytes=Uint8Array.from(atob(parts[2]),char=>char.charCodeAt(0));
+  const url=URL.createObjectURL(new Blob([bytes],{type:parts[1]}));
+  choreVideoLinks.add(url);
+  const link=document.createElement('a');
+  link.href=url;link.download=attachment.name;link.click();
+});
+document.addEventListener('change',event=>{
+  const value=event.target.dataset.petCheck;
+  if(!value)return;
+  const [petId,id]=value.split(':'),pet=petCareFind(petId);
+  if(pet)commitCarePet({...pet,reminders:pet.reminders.map(item=>item.id===id?{...item,done:event.target.checked}:item)},'Reminder updated.');
+});
+
+function medicationFields(item={},pet=petCareFind(item.petId)){
   const input=(key,label,attributes='')=>'<label>'+label+'<input name="'+key+'" '+attributes+' value="'+esc(item[key]||'')+'"></label>';
-  return input('person','Person','list="family-names" required maxlength="160"')+input('name','Medication name','required maxlength="160"')+
+  return (pet?'':input('person','Person','list="family-names" required maxlength="160"'))+input('name','Medication name','required maxlength="160"')+
     input('dose','Dose as prescribed','maxlength="160" placeholder="Copy the exact amount and units from the label"')+
     input('schedule','How often or when it’s taken','maxlength="160" placeholder="Copy the schedule from the label"')+
     input('fillDate','Last filled (optional)','type="date"')+input('refillDate','Next refill (optional)','type="date"')+
@@ -3945,12 +4100,12 @@ function medicationFields(item={}){
     '<details '+(item.refillAlert?'open':'')+'><summary>Reminder to call for a refill</summary>'+
     '<label><input name="refillAlert" type="checkbox" '+(item.refillAlert?'checked':'')+'> Remind me to call before the refill date</label>'+
     '<label>Days before refill<input name="refillLead" type="number" min="0" max="365" step="1" value="'+(Number.isInteger(item.refillLead)?item.refillLead:5)+'"></label>'+
-    '<label>Who to call<select name="refillContact"><option value="pharmacy" '+(item.refillContact!=='doctor'?'selected':'')+'>Pharmacy</option><option value="doctor" '+(item.refillContact==='doctor'?'selected':'')+'>Doctor</option></select></label>'+
+    '<label>Who to call<select name="refillContact"><option value="pharmacy" '+(item.refillContact!=='doctor'?'selected':'')+'>Pharmacy</option><option value="doctor" '+(item.refillContact==='doctor'?'selected':'')+'>'+(pet?'Vet':'Doctor')+'</option></select></label>'+
     '<small>For a phone alert, use Export reminders to Calendar below and import the file into your phone calendar.</small></details>'+
     '<details><summary>Prescriber &amp; pharmacy</summary>'+
     input('prescriber','Prescriber name','maxlength="160"')+input('prescriberPhone','Prescriber phone','type="tel" maxlength="30"')+
     input('pharmacy','Pharmacy name','maxlength="160"')+input('pharmacyPhone','Pharmacy phone','type="tel" maxlength="30"')+input('pharmacyAddress','Pharmacy address','maxlength="300"')+'</details>'+
-    '<label>Instructions from the label, doctor, or pharmacist<textarea name="instructions" rows="3" maxlength="2000">'+esc(item.instructions||'')+'</textarea></label>'+
+    '<label>Instructions from the label, '+(pet?'vet':'doctor')+', or pharmacist<textarea name="instructions" rows="3" maxlength="2000">'+esc(item.instructions||'')+'</textarea></label>'+
     '<label>Medication label photo (optional)<input name="labelPhoto" type="file" accept="image/*"></label>'+
     (item.photo||item.photoFile?'<label><input name="removePhoto" type="checkbox"> Remove saved photo</label>':'')+
     '<label><input name="current" type="checkbox" '+(item.current===false?'':'checked')+'> Currently takes this medication</label>'+
@@ -3994,7 +4149,8 @@ document.addEventListener('input',event=>{
   box.querySelector('[data-rx-quote-result]').textContent=rxCompareEnteredPrices(quotes);
 });
 function medicationPriceView(item){
-  return '<details class="item" data-rx-prices '+(item.id===medicationPriceOpenId?'open':'')+'><summary>Compare pharmacy prices</summary>'+
+  const pet=petCareFind(item.petId);
+  return '<details class="item" data-rx-prices '+(item.id===medicationPriceOpenId?'open':'')+'><summary>'+(pet?'Find pet medication prices':'Compare pharmacy prices')+'</summary>'+
     '<p>Check the exact medication, form, strength and quantity against the label. Use your ZIP code to compare nearby pharmacies.</p>'+
     '<label>Search medication <input data-rx-price-field="name" maxlength="160" value="'+esc(item.name)+'"></label>'+
     '<label>Form (for example, tablet) <input data-rx-price-field="form" maxlength="70"></label>'+
@@ -4004,8 +4160,9 @@ function medicationPriceView(item){
     (item.photoFile||item.photo?.data?'<button type="button" data-rx-read="'+esc(item.id)+'">Read price details from saved label</button>':'')+
     '<p><button type="button" data-rx-copy>Copy medication name</button></p>'+
     '<p role="status" data-rx-price-status></p>'+
-    '<p><a href="https://www.goodrx.com/search" target="_blank" rel="noopener noreferrer">Open GoodRx</a> · <a href="https://www.singlecare.com/drug-price-look-up-tool" target="_blank" rel="noopener noreferrer">Open SingleCare</a></p>'+
-    '<p class="muted">Peach does not send these fields or the label to either site. Enter only the confirmed search details there. The prices they show are not your insurance copay.</p>'+
+    (pet?'<p><a href="https://www.goodrx.com/pets" target="_blank" rel="noopener noreferrer">Open GoodRx for Pets</a></p>':
+      '<p><a href="https://www.goodrx.com/search" target="_blank" rel="noopener noreferrer">Open GoodRx</a> · <a href="https://www.singlecare.com/drug-price-look-up-tool" target="_blank" rel="noopener noreferrer">Open SingleCare</a></p>')+
+    '<p class="muted">Peach keeps these fields and the label on this device. Enter only the confirmed search details there. The prices they show are not your insurance copay.</p>'+
     '<details><summary>Compare prices you found</summary><p>Enter what you’d actually pay for the same prescription and quantity. Leave any unknown price blank. These amounts aren’t saved.</p>'+
     '<label>Insurance copay (optional)<input type="number" inputmode="decimal" min="0" step=".01" data-rx-quote="Insurance copay"></label>'+
     '<label>Discount-card price<input type="number" inputmode="decimal" min="0" step=".01" data-rx-quote="Discount card"></label>'+
@@ -4115,7 +4272,8 @@ function saveRxFulfillment(medId,reminderId,fields){
   const entry={name:rxFulfillmentNames[kind],person:med.person,date:fields.date,time:fields.time,done:prior?.done===true,
     reminderPharmacy:name,reminderPharmacyPhone:phone,reminderPharmacyAddress:address,
     fulfillmentType:kind,fulfillmentId:prior?.fulfillmentId||crypto.randomUUID(),fulfillmentMedicationId:medId};
-  medicationOpenPerson=householdNameKey(med.person);
+  if(med.petId)openCarePet=med.petId;
+  else medicationOpenPerson=householdNameKey(med.person);
   commitRxFulfillment(prior?s.care.map(x=>x===prior?entry:x):[...s.care,entry],medId,'Reminder saved to Calendar and the day plan.');
 }
 document.addEventListener('click',event=>{
@@ -4176,8 +4334,8 @@ document.addEventListener('change',event=>{
 let medicationArchiveNotice='',medicationArchiveOpen=false;
 function medicationIsArchived(item){return typeof item?.archivedAt==='string'&&!!item.archivedAt;}
 function rxReminderPaused(entry){return !!entry?.fulfillmentMedicationId&&(s.medicationPlans||[]).some(med=>med.id===entry.fulfillmentMedicationId&&medicationIsArchived(med));}
-function medicationArchiveControls(){
-  const records=s.medicationPlans||[],active=records.filter(med=>!medicationIsArchived(med)),archived=records.filter(med=>medicationIsArchived(med));
+function medicationArchiveControls(petId=''){
+  const records=(s.medicationPlans||[]).filter(med=>(med.petId||'')===petId),active=records.filter(med=>!medicationIsArchived(med)),archived=records.filter(med=>medicationIsArchived(med));
   return (medicationArchiveNotice?'<p role="status">'+esc(medicationArchiveNotice)+'</p>':'')+
     (active.length?'<details class="item"><summary>Archive medications</summary>'+
       '<p>Keep the label photos and history, but stop active reminders in Peach. If you exported alerts to another calendar, remove those alerts in that calendar separately.</p>'+
@@ -4221,7 +4379,7 @@ document.addEventListener('click',event=>{
 function medicationPlansView(){
   const groups=new Map();
   for(const item of s.medicationPlans||[]){
-    if(medicationIsArchived(item))continue;
+    if(item.petId||medicationIsArchived(item))continue;
     const key=householdNameKey(item.person||'');
     if(!groups.has(key))groups.set(key,{person:item.person||'Unassigned',items:[]});
     groups.get(key).items.push(item);
@@ -4257,11 +4415,11 @@ function medicationEntriesForDate(date){
   return (s.medicationPlans||[]).filter(item=>!medicationIsArchived(item)&&item.active!==false&&item.current!==false&&item.start<=date)
     .flatMap(item=>medicationPeriods.filter(([key])=>item.times?.[key]).map(([key,label])=>({
       name:item.name+' · '+item.person,medicationName:item.name,person:item.person,date,time:item.times[key],kind:'Care',medication:true,period:label,
-      medicationId:item.id,doseSlot:key,confirmDose:item.confirmDose===true,
+      medicationId:item.id,petId:item.petId,doseSlot:key,confirmDose:item.confirmDose===true,
       confirmDelay:[0,15,30,60,120].includes(Number(item.confirmDelay))?Number(item.confirmDelay):30,instructions:item.instructions
     }))).sort((a,b)=>a.time.localeCompare(b.time));
 }
-function medicationRefillContact(item){return item.refillContact==='doctor'?'doctor':'pharmacy';}
+function medicationRefillContact(item){return item.refillContact==='doctor'?(item.petId?'vet':'doctor'):'pharmacy';}
 function medicationRefillCallDate(item){
   if(medicationIsArchived(item)||!item.refillAlert||!item.refillDate||item.current===false||!Number.isInteger(item.refillLead)||item.refillLead<0||item.refillLead>365)return '';
   const d=new Date(item.refillDate+'T12:00:00');
@@ -4271,7 +4429,7 @@ function medicationRefillCallDate(item){
 }
 function medicationRefillsForDate(date){
   return (s.medicationPlans||[]).filter(item=>!medicationIsArchived(item)&&item.current!==false).flatMap(item=>{
-    const common={person:item.person,date,kind:'Care',medication:true};
+    const common={person:item.person,date,kind:'Care',medication:true,petId:item.petId};
     const entries=[];
     if(item.refillCalendar&&item.refillDate===date)entries.push({...common,name:'Medication refill · '+item.person,time:''});
     if(medicationRefillCallDate(item)===date)entries.push({...common,name:'Call '+medicationRefillContact(item)+' for a refill · '+item.person,time:'09:00'});
@@ -4295,16 +4453,16 @@ function doseConfirmationState(entry,now=new Date()){
   return +now>=+at+entry.confirmDelay*60000?'unconfirmed':'scheduled';
 }
 function medicationToday(insideCare=false){
-  const entries=medicationEntriesForDate(today());
+  const entries=medicationEntriesForDate(today()).filter(entry=>!insideCare||!!entry.petId===(selectedCareSection==='Pets'));
   if(!entries.length)return '';
   const count=entries.filter(entry=>doseConfirmationState(entry)==='unconfirmed').length;
   const homeNotice=entries.some(entry=>entry.confirmDose)?'<p id="dose-home-notice" class="dose-confirm-notice" role="status" '+(count?'':'hidden')+'>'+
     (count?'Care has '+count+(count===1?' dose':' doses')+' not confirmed.':'')+'</p>':'';
   if(!insideCare)return '<section aria-labelledby="medication-today"><h3 id="medication-today">Medications today</h3>'+homeNotice+
-    entries.map(entry=>'<button class="billrow" data-page="Care"><span><strong>'+esc(entry.name)+'</strong><small>'+
+    entries.map(entry=>'<button class="billrow" '+(entry.petId?'data-open-care-pet="'+esc(entry.petId)+'"':'data-page="Care"')+'><span><strong>'+esc(entry.name)+'</strong><small>'+
       esc(entry.period+' · '+routeClock(routeClockMinutes(entry.time)))+'</small></span></button>').join('')+'</section>';
   return '<section aria-labelledby="medication-today"><h3 id="medication-today">Medications today</h3>'+
-    (entries.some(entry=>entry.confirmDose)?'<p>Only confirm a dose you already took. “Not confirmed” does not mean it was missed.</p>':'')+
+    (entries.some(entry=>entry.confirmDose)?'<p>Only confirm a dose that was already taken or given. “Not confirmed” does not mean it was missed.</p>':'')+
     '<p id="dose-care-status" role="status"></p>'+
     entries.map(entry=>{
       const stamp=doseCheckAt(entry),tracked=entry.confirmDose||!!stamp,key=doseCheckKey(entry),nudge=doseConfirmationState(entry)==='unconfirmed';
@@ -4345,7 +4503,7 @@ function updateDoseCheck(key,undo){
     delete checks[key];
   }else{
     if(doseCheckAt(entry))return false;
-    if(!confirm('Already took '+entry.medicationName+' for '+entry.person+', scheduled at '+routeClock(routeClockMinutes(entry.time))+'? This only logs a dose already taken.'))return false;
+    if(!confirm('Confirm '+entry.medicationName+' was taken or given to '+entry.person+', scheduled at '+routeClock(routeClockMinutes(entry.time))+'? This only logs a dose already taken or given.'))return false;
     checks[key]=new Date().toISOString();
   }
   try{localStorage.setItem('peach-web-test',JSON.stringify({...s,doseChecks:checks}));}
@@ -4362,9 +4520,14 @@ document.addEventListener('click',event=>{
 });
 if(typeof setInterval==='function')setInterval(refreshDoseNudges,30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDoseNudges();});
-async function saveMedicationPlan(id,fields){
-  const name=fields.name.trim(),person=fields.person.trim();
-  if(!name||!person)return alert('Enter the person and medication label.');
+async function saveMedicationPlan(id,fields,petId){
+  const initial=s.medicationPlans||[],prior=initial.find(item=>item.id===id);
+  if(id&&!prior)return;
+  petId=prior?.petId||petId;
+  const pet=petCareFind(petId);
+  if(petId&&!pet)return;
+  const name=fields.name.trim(),person=pet?.name||String(fields.person||'').trim();
+  if(!name||!person)return alert('Enter the medication name and who it is for.');
   const fillDate=fields.fillDate||'',refillDate=fields.refillDate||'';
   const validDate=value=>{const d=new Date(value+'T12:00:00');return !value||(Number.isFinite(+d)&&dateKey(d)===value);};
   if(!validDate(fillDate)||!validDate(refillDate)||(fillDate&&refillDate&&refillDate<fillDate))return alert('Use valid dates, with the next refill on or after the last fill.');
@@ -4372,8 +4535,6 @@ async function saveMedicationPlan(id,fields){
   if(refillAlert&&(!refillDate||fields.refillLead===''||!Number.isInteger(refillLead)||refillLead<0||refillLead>365))return alert('Add the next refill date and a lead time from 0 to 365 days.');
   for(const field of ['prescriberPhone','pharmacyPhone'])
     if(String(fields[field]||'').trim()&&!medicationPhoneNumber(fields[field]))return alert('Enter a valid prescriber or pharmacy phone number.');
-  const initial=s.medicationPlans||[],prior=initial.find(item=>item.id===id);
-  if(id&&!prior)return;
   const file=fields.labelPhoto;
   let newPhotoId='',newPhotoMime='',newPhotoName='';
   if(file?.size){
@@ -4385,18 +4546,18 @@ async function saveMedicationPlan(id,fields){
     catch{return alert('Could not save the label photo on this device. Try a smaller photo.');}
   }
   const current=s.medicationPlans||[],previous=current.find(item=>item.id===id);
-  if(id&&previous!==prior){
+  if((id&&previous!==prior)||(petId&&petCareFind(petId)!==pet)){
     if(newPhotoId)await choreVideoStorage('delete',newPhotoId).catch(()=>{});
     return alert('This medication changed while the photo was saving. Try again.');
   }
   const cleared=!!(newPhotoId||fields.removePhoto);
-  const item={id:previous?.id||crypto.randomUUID(),start:previous?.start||today(),name,person,archivedAt:previous?.archivedAt||undefined,
+  const item={id:previous?.id||crypto.randomUUID(),start:previous?.start||today(),name,person,petId,archivedAt:previous?.archivedAt||undefined,
     times:Object.fromEntries(medicationPeriods.map(([key])=>[key,fields[key]||''])),
     instructions:String(fields.instructions||'').trim(),active:fields.active==='on',current:fields.current==='on',confirmDose:fields.confirmDose==='on',
     confirmDelay:[0,15,30,60,120].includes(Number(fields.confirmDelay))?Number(fields.confirmDelay):30,
     photo:cleared?null:previous?.photo||null,
     photoFile:newPhotoId||(cleared?'':previous?.photoFile||''),photoMime:newPhotoMime||(cleared?'':previous?.photoMime||''),
-    photoFileName:newPhotoName||(cleared?'':previous?.photoFileName||''),fillDate,refillDate,refillCalendar:!!refillDate&&fields.refillCalendar==='on',refillAlert,refillLead:Number.isInteger(refillLead)?refillLead:5,refillContact:medicationRefillContact(fields)};
+    photoFileName:newPhotoName||(cleared?'':previous?.photoFileName||''),fillDate,refillDate,refillCalendar:!!refillDate&&fields.refillCalendar==='on',refillAlert,refillLead:Number.isInteger(refillLead)?refillLead:5,refillContact:fields.refillContact==='doctor'?'doctor':'pharmacy'};
   for(const field of ['dose','schedule','prescriber','prescriberPhone','pharmacy','pharmacyPhone','pharmacyAddress'])
     item[field]=String(fields[field]||'').trim().slice(0,field==='pharmacyAddress'?300:160);
   const medicationPlans=previous?current.map(stored=>stored.id===id?item:stored):[...current,item];
@@ -4406,7 +4567,8 @@ async function saveMedicationPlan(id,fields){
     return alert('There is not enough browser storage to save this medication.');
   }
   s.medicationPlans=medicationPlans;
-  medicationOpenPerson=householdNameKey(person);
+  if(petId)openCarePet=petId;
+  else medicationOpenPerson=householdNameKey(person);
   if(!previous)medicationPriceOpenId=item.id;
   if(previous?.photoFile&&previous.photoFile!==item.photoFile)choreVideoStorage('delete',previous.photoFile).catch(()=>{});
   render();
@@ -4441,7 +4603,7 @@ function medicationExportEntries(includeNames){
   const current=today();
   const daily=(s.medicationPlans||[]).filter(item=>!medicationIsArchived(item)&&item.active!==false&&item.current!==false).flatMap(item=>
     medicationPeriods.filter(([key])=>item.times[key]).map(([key])=>({
-      uid:'med-'+item.id+'-'+key,date:item.start>current?item.start:current,time:item.times[key],daily:true,
+      uid:'med-'+item.id+'-'+key,petId:item.petId,date:item.start>current?item.start:current,time:item.times[key],daily:true,
       title:includeNames?'Medication: '+item.name+' · '+item.person:'Medication reminder'
     })));
   const refills=s.care.flatMap((item,index)=>!item.removed&&!item.done&&item.date>=current&&(item.refill||item.medicationReminder)?
@@ -4451,10 +4613,10 @@ function medicationExportEntries(includeNames){
     const date=medicationRefillCallDate(item);
     if(!date||date<current)return [];
     const title='Call '+medicationRefillContact(item)+' for a refill';
-    return [{uid:'med-refill-'+item.id,date,time:'09:00',daily:false,title:includeNames?title+' · '+item.name+' · '+item.person:title}];
+    return [{uid:'med-refill-'+item.id,petId:item.petId,date,time:'09:00',daily:false,title:includeNames?title+' · '+item.name+' · '+item.person:title}];
   });
   const fulfillment=s.care.filter(item=>item.fulfillmentId&&!item.removed&&!item.done&&!rxReminderPaused(item)&&item.date>=current)
-    .map(item=>({uid:'rx-fulfillment-'+item.fulfillmentId,date:item.date,time:item.time,daily:false,title:rxFulfillmentNames[item.fulfillmentType]||'Prescription reminder'}));
+    .map(item=>({uid:'rx-fulfillment-'+item.fulfillmentId,petId:petForFulfillment(item),date:item.date,time:item.time,daily:false,title:rxFulfillmentNames[item.fulfillmentType]||'Prescription reminder'}));
   return [...daily,...refills,...refillCalls,...fulfillment];
 }
 function medicationCalendarFile(entries,stamp){
@@ -4472,14 +4634,15 @@ function medicationCalendarFile(entries,stamp){
 function medicationExportView(){
   return '<details class="item"><summary>Export reminders to Calendar</summary>'+
     '<p>Download medication reminder times, upcoming refill reminders, and pickup or delivery reminders for your calendar. Refill alerts are set for 9:00 AM.</p>'+
-    '<label><input type="checkbox" id="med-export-names"> Include person and medication names</label> '+
+    '<label><input type="checkbox" id="med-export-names"> Include profile and medication names</label> '+
     '<button type="button" id="med-export-download">Download calendar file</button>'+
     '<p role="status" id="med-export-status"></p></details>';
 }
 document.addEventListener('click',event=>{
   if(!event.target.closest('#med-export-download'))return;
   const status=$('med-export-status');
-  const entries=medicationExportEntries($('med-export-names').checked);
+  const forPets=selectedCareSection==='Pets';
+  const entries=medicationExportEntries($('med-export-names').checked).filter(entry=>!!entry.petId===forPets);
   if(!entries.length){status.textContent='Add a medication time, a refill reminder, or a pickup or delivery reminder first.';return;}
   const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+Z$/,'Z');
   const url=URL.createObjectURL(new Blob([medicationCalendarFile(entries,stamp)],{type:'text/calendar;charset=utf-8'}));
@@ -6022,7 +6185,7 @@ function peachBackupCheckState(data){
   if(!data||typeof data!=='object'||Array.isArray(data)||fields.some(key=>!Array.isArray(data[key])||
     data[key].some(x=>!x||typeof x!=='object'||Array.isArray(x))))throw Error('This file does not contain a valid Peach planner.');
   if(data.bills.some(x=>!Number.isFinite(x.amount)||!Array.isArray(x.payments)||x.payments.some(p=>!p||!Number.isFinite(p.amount))))throw Error('One or more bill records are invalid.');
-  for(const key of ['medicationPlans','vehicles','vehicleServices','datedPaymentPlans'])if(data[key]!==undefined&&(!Array.isArray(data[key])||data[key].some(x=>!x||typeof x!=='object'||Array.isArray(x))))throw Error('A planner collection is invalid.');
+  for(const key of ['medicationPlans','vehicles','vehicleServices','datedPaymentPlans','pets'])if(data[key]!==undefined&&(!Array.isArray(data[key])||data[key].some(x=>!x||typeof x!=='object'||Array.isArray(x))))throw Error('A planner collection is invalid.');
   if(data.datedPaymentPlans?.some(x=>typeof x.name!=='string'||!x.name.trim()||x.name.length>160||!schedulePhotoValidDate(x.date)||!Number.isFinite(x.amount)||x.amount<=0))throw Error('One or more planned payments are invalid.');
   if(data.events.some(x=>x.memories!==undefined&&(!Array.isArray(x.memories)||x.memories.some(m=>!m||typeof m.mime!=='string'||!Object.values(eventMediaMime).includes(m.mime)||typeof m.name!=='string'))))throw Error('One or more event attachments are invalid.');
   let nodes=0;
@@ -6273,12 +6436,13 @@ if(page==='Money'){if(moneySection==='Bills'){try{if(billsViewError)throw billsV
 if(page==='Calendar'){h=calendarView()}
 if(page==='Chores')h=choreChart()+(groceryNotice?'<p role="status">'+esc(groceryNotice)+'</p>':'');
 if(page==='Meals')h=mealPlanView()+(groceryNotice?'<p role="status">'+esc(groceryNotice)+'</p>':'');
-if(['Lists','Care'].includes(page)){let k=page.toLowerCase();h='<h2>'+({Chores:'Family chores',Meals:'Meal planner',Lists:'Shopping & to-do',Care:'Peach Care'})[page]+'</h2>'+(k==='care'?careInteractionDemo():'')+(k==='lists'&&todoNotice?'<p role="status">'+esc(todoNotice)+'</p>':'')+s[k].map((x,i)=>x.removed||(k==='care'&&rxReminderPaused(x))||(k==='lists'&&(x.visit||x.grocery))?'':'<div class="item planner-tinted"'+plannerAccent(x)+'><label><input type="checkbox" data-check="'+k+':'+i+'" '+(x.done?'checked':'')+'> '+plannerItemLabel(x)+'</label><p>'+esc(x.person||'')+' '+esc(x.date||'')+'</p>'+
+if(page==='Care'&&selectedCareSection==='Pets')h='<h2>Peach Care</h2>'+careSectionControls()+medicationToday(true)+petCareView()+medicationExportView();
+else if(['Lists','Care'].includes(page)){let k=page.toLowerCase();h='<h2>'+({Chores:'Family chores',Meals:'Meal planner',Lists:'Shopping & to-do',Care:'Peach Care'})[page]+'</h2>'+(k==='care'?careSectionControls()+careInteractionDemo():'')+(k==='lists'&&todoNotice?'<p role="status">'+esc(todoNotice)+'</p>':'')+s[k].map((x,i)=>x.removed||(k==='care'&&(rxReminderPaused(x)||petForFulfillment(x)))||(k==='lists'&&(x.visit||x.grocery))?'':'<div class="item planner-tinted"'+plannerAccent(x)+'><label><input type="checkbox" data-check="'+k+':'+i+'" '+(x.done?'checked':'')+'> '+plannerItemLabel(x)+'</label><p>'+esc(x.person||'')+' '+esc(x.date||'')+'</p>'+
     (x.refill?'<p>Estimated run-out date: '+pretty(x.refill.runsOut)+'</p>':'')+
     (k==='lists'?'<details><summary>Edit task</summary>'+form('todo-task:'+i,todoTaskFields(x),'Save task')+'</details>':'')+
     plannerRemoveButton(k,i)+'</div>').join('')+(k==='lists'?form('todo-task',todoTaskFields(),'Add task'):form(k,field('name','Care task or refill')+householdPersonField(undefined,'Person')+field('date','Date','date'),'Add item'))+(k==='lists'?choreWeekSummary(true)+choreGoalsView()+choreActivityView()+groceryListView()+dayRouteForm(today())+weeklyWorkLog()+visitTasksView():k==='care'?medicationToday(true)+refillPlanner()+medicationPlansView()+medicationExportView():'')}
 $('main').innerHTML=plannerUndoView()+h+plannerRemovedView()+(page==='Home'?householdMemberSettings()+settings()+navTabSettings()+peachBackupView():'')+householdNameChoices()+(warning?'<p>'+warning+'</p>':'');$('nav').innerHTML=navTabs().map(x=>'<button class="'+(page===x?'active':'')+'" data-page="'+x+'"><span style="pointer-events:none">'+navIcons[x]+'</span>'+x+(x==='Care'?'<span id="care-dose-badge" class="care-dose-badge" hidden></span>':'')+'</button>').join('');refreshDoseNudges();if(page==='Calendar'&&vehicleLogOpen)showVehicleThumbs($('vehicle-log'));}
-document.addEventListener('submit',async e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),[a,i,j]=e.target.dataset.action.split(':'),n=Number(f.amount);const billPayUrl=(a==='bill'||a==='billsettings')?safeBillPayUrl(f.billPayUrl):'';if(billPayUrl===null)return alert('Enter an official payment link starting with https://, or leave it blank.');if(a==='customize-chore-room'||a==='customize-chore-template'){saveChoreCustomization(a,f);return}if(a==='chore-goal'){saveChoreGoal(f);return}if(a==='chore-goal-contribution'){await saveChoreContribution(i,f);return}if(a==='chore-goal-attachment'){await saveGoalAttachment(i,j,f);return}if(a==='chore-goal-weekly'){saveChoreWeeklyPlan(i,f);return}if(a==='chore-proof'){await completeChoreProof(i,f,j||'chores');return}if(a==='chore-rotation'){saveChoreRotation(i,f);return}if(a==='assign-room-chores'){assignRoomChores(f,new FormData(e.target).getAll('choices'));return}if(a==='add-room-chore'){addRoomChore(f);return}if(a==='family-profile'){await saveFamilyProfile(f);return}if(a==='family-member'){saveHouseholdMember(f);return}if(a==='todo-task'||a==='lists'){saveTodoTask(i,f);return}if(a==='room-chore-member'){const name=saveTaskAssignee({newPerson:f.name});if(!name)return alert('Enter a name.');chorePickerPerson=name;s.lastRoomChorePerson=name;roomPickNotice=name+' is ready to assign.';save();return}if(['chore-chart','meal-plan','grocery-item'].includes(a)){saveHouseholdEntry(a,i,f);return}if(a==='manual-account-balances'){saveManualAccounts(f);return}if(a==='savings-split'){saveSavingsAllocation(f);return}if(a==='remove-picked-bills'){removeChosenBills(f);return}if(a==='remove-calendar-selection'){removeSelectedCalendarEvents(f);return}if(a==='archive-medications'){archiveSelectedMedications(f);return}if(a==='medication-plan'){await saveMedicationPlan(i,f);return}if(a==='rx-fulfillment'){saveRxFulfillment(i,j,f);return}if(a==='refill-plan'){saveRefill(f);return}if(a==='day-route'){showDayRoute(f);return}if(a==='work-log'){saveWorkLog(i,f);return}if(a==='visit'){saveVisit(i,f);return}if(a==='follow-up'){saveFollowUp(f);return}if(a==='calendar-edit'){updateCalendarEntry(i,j,f);return}if(a==='vehicle-profile'){await saveVehicleProfile(i,f);return}if(a==='vehicle-service'){saveVehicleService(i,j,f);return}if(a==='event-media'){await saveEventMemories(i,new FormData(e.target).getAll('memories'));return}if(a==='peach-export'||a==='peach-preview'){await peachBackupForm(a,f,e.target.querySelector('button'));return}if(a==='icon'||a==='attach'){let b=s.bills[i],target=a==='icon'?b:b.payments[j],old={...target};let file=a==='icon'?f.photo:f.receipt;if(file?.size){if(file.size>20000000||(!file.type.startsWith('image/')&&file.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!['image/jpeg','image/png','image/webp',...(a==='attach'?['application/pdf']:[])].includes(file.type))return alert('Choose a supported image or PDF');try{target[a==='icon'?'photo':'receipt']=await readReceipt(file)}catch{return alert('Could not read file')}}if(a==='icon'){applyPlannerStyle(target,f);if(f.removephoto)delete target.photo}try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{for(let k of Object.keys(target))delete target[k];Object.assign(target,old);return alert('Storage full or unavailable. Not saved.')}openBill=a==='attach'?+i:null;render();alert(a==='icon'?'Icon saved':'Attachment saved');return}else if(a==='appearance'){s.textsize=f.textsize;s.graph=f.graph;s.animations=f.animations!=='off';s.showBillSetAsides=f.billsetaside!=='hide'}else if(a==='income')s.income=n;else if(a==='bill'){const card=f.loanEnabled&&f.loan_kind==='card',group=card&&f.creditGroup&&s.bills.some(b=>isCard(b)&&!b.removed&&b.loanGroup===f.creditGroup)?f.creditGroup:'';if(group&&s.bills.some(b=>!b.removed&&b.loanGroup===group&&b.date===f.date))return alert('A statement for this card already uses that due date. Edit the existing bill instead.');if(group&&s.bills.some(b=>!b.removed&&b.loanGroup===group&&b.date>f.date))return alert('Add a due date after the latest statement for this card.');if(!Number.isFinite(n)||(card?n<0:n<=0)||!f.name.trim()||!f.date)return alert('Enter a bill name, valid payment amount, and due date.');if(f.endDate&&f.endDate<f.date)return alert('Final payment date must be on or after the due date.');s.bills.push({uid:crypto.randomUUID(),name:f.name,amount:n,date:f.date,plan:0,payments:[],billPayUrl,payFrom:paidFromAccount(f),...(group?{loanGroup:group}:{}),repeat:card?'One-time':f.repeat,endDate:f.endDate||'',remind:Number(f.remind),anchor:Number(f.date.slice(-2))});applyPlannerStyle(s.bills.at(-1),f);setPayoff(s.bills[s.bills.length-1],f.payoff);setLoan(s.bills[s.bills.length-1],f);replaceCreditStatement(s.bills[s.bills.length-1],group);moneySection='Bills'}else if(a==='money-quick-plan'){const index=Number(f.check);if(!s.checks?.[index])return;selectedCheck=index;moneySection='Plan';render();window.scrollTo(0,0);return}else if(a==='checkadd'){if(!Number.isFinite(n)||n<0||!f.date)return;s.checks??=[];s.checks.push({name:f.name,date:f.date,frequency:f.frequency,expected:n,actual:null,allocations:{}});selectedCheck=s.checks.length-1}else if(a==='checkedit'){if(!Number.isFinite(n)||n<0||!f.date)return;let p=s.checks[selectedCheck];Object.assign(p,{name:f.name,date:f.date,frequency:f.frequency,expected:n});if(!p.generated&&p.series){for(let q of s.checks.filter(x=>x.generated&&x.series===p.series)){q.name=f.name;q.expected=n;q.frequency=f.frequency}}}else if(a==='essentialreserve'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].essentialReserve=n}else if(a==='schedule'){let obj=i==='bill'?s.bills.find(b=>b.uid===j):s.goals[Number(j)];if(!obj||!Number.isFinite(n)||n<0)return;if(f.endDate&&f.endDate<f.date)return alert('Last date must be on or after first date');obj.schedule={frequency:f.frequency,date:f.date,amount:n,source:f.source,endDate:f.endDate||''};if(i==='bill'){obj.endDate=f.endDate||'';setPayoff(obj,f.payoff);}}else if(a==='checkbatch'){let p=s.checks[selectedCheck];if(!p)return;let alloc={...p.allocations},cushions={...p.billCushions},sav={...p.savings},changed=new Set();for(let b of activePlannerItems(s.bills)){let key='bill_'+b.uid;if(!b.uid||!(key in f))continue;let v=Number(f[key]);if(!Number.isFinite(v)||v<0)return alert('Check planned amount for '+b.name);let split=splitPaycheckBillPlan(b,p,v);alloc[b.uid]=split.toward;if(split.cushion)cushions[b.uid]=split.cushion;else delete cushions[b.uid];changed.add(b.uid)}for(let j=0;j<s.goals.length;j++){let v=Number(f['saving_'+j]||0);if(!Number.isFinite(v)||v<0)return;sav[j]=v}commitPaycheckPlan(p,alloc,cushions,sav,changed);return}else if(a==='saveplan'){let p=s.checks[Number(f.check)];if(!p||!Number.isFinite(n)||n<0)return;p.savings??={};p.savings[i]=n}else if(a==='spending-split'){saveSpendingSplit(Number(i),f);return}else if(a==='account-card-balance'){saveAccountCardBalance(i,f.amount);return}else if(a==='direct-savings-deposit'){saveDirectDeposit(i,f,'savings');return}else if(a==='direct-house-deposit'){saveDirectDeposit(i,f,'house');return}else if(a==='direct-bills-deposit'){saveDirectDeposit(i,f);return}else if(a==='billdeposit'){saveBillsDeposit(selectedCheck,f.amount,!!f.future);return}else if(a==='checkactual'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].actual=n}else if(a==='billallocate'||a==='checkallocate'){if(a==='billallocate')selectedCheck=Number(f.check);let b=s.bills.find(x=>x.uid===i),p=s.checks[selectedCheck];if(!b||!p||!Number.isFinite(n)||n<0)return;let split=splitPaycheckBillPlan(b,p,n),cushions={...p.billCushions};if(split.cushion)cushions[i]=split.cushion;else delete cushions[i];if(commitPaycheckPlan(p,{...p.allocations,[i]:split.toward},cushions,p.savings,new Set([i]))&&moneySection!=='Plan')alert('Paycheck allocation saved.'+(split.cushion?' Cushion: '+money(split.cushion)+'.':''));return}else if(a==='billsettings'){let b=s.bills[i];if(f.endDate&&f.endDate<(f.date||b.date))return alert('Final payment date must be on or after the due date.');b.billPayUrl=billPayUrl;b.payFrom=paidFromAccount(f);applyPlannerStyle(b,f);setPayoff(b,f.payoff);setLoan(b,f);b.endDate=f.endDate||'';if(b.schedule)b.schedule.endDate=b.endDate;b.repeat=isCard(b)?'One-time':f.repeat;b.remind=Number(f.remind);if(!b.nextCreated){if(f.date&&b.date!==f.date){b.date=f.date;b.anchor=Number(b.date.slice(-2))}else b.anchor||=Number(b.date.slice(-2));if(n>=paid(b)&&(n>0||isCard(b)))b.amount=n}openBill=null}else if(a==='plan'){if(!Number.isFinite(n)||n<0)return;if(n>0&&!schedulePhotoValidDate(f.planDate))return alert('Choose the date you plan to pay.');const b=s.bills[i];if(!b)return;if(!schedulePhotoValidDate(f.planDate))return alert('Choose the date you plan to pay.');b.plan=Math.min(n,billOwedCents(b)/100);b.planDate=f.planDate;if(b.plan>0&&f.repeatPlan==='on')setRecurringBillPlanRule(b,Math.min(Math.round(b.plan*100),b.reportedPastDue?.additional?Math.round(b.amount*100):Infinity),f.planDate);openBill=null}else if(a==='pay'){let b=s.bills[i];if(!b||b.removed||b.statementSuperseded||!Number.isFinite(n)||n<=0||Math.round(n*100)>billPaymentLimit(b))return alert('Enter an amount within the remaining balance');if((fixedPayoffBill(b)||f.recordSurface==='home'||f.recordSurface==='calendar')&&(!schedulePhotoValidDate(f.date)||f.date>today()))return alert('Choose the date you actually made the payment.');let attachment=null;if(f.receipt?.size){if(f.receipt.size>20000000||(!f.receipt.type.startsWith('image/')&&f.receipt.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!/^image\//.test(f.receipt.type)&&f.receipt.type!=='application/pdf')return alert('Choose an image or PDF');try{attachment=await readReceipt(f.receipt)}catch{return alert('Could not read attachment')}}if(Math.round(n*100)>billPaymentLimit(b))return alert('Balance changed; check amount');let oldPlan=Number(b.plan)||0;const payoffInstallment=fixedPayoffBill(b)?fixedPayoffPaymentCents(b):null;
+document.addEventListener('submit',async e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),[a,i,j]=e.target.dataset.action.split(':'),n=Number(f.amount);const billPayUrl=(a==='bill'||a==='billsettings')?safeBillPayUrl(f.billPayUrl):'';if(billPayUrl===null)return alert('Enter an official payment link starting with https://, or leave it blank.');if(a==='customize-chore-room'||a==='customize-chore-template'){saveChoreCustomization(a,f);return}if(a==='chore-goal'){saveChoreGoal(f);return}if(a==='chore-goal-contribution'){await saveChoreContribution(i,f);return}if(a==='chore-goal-attachment'){await saveGoalAttachment(i,j,f);return}if(a==='chore-goal-weekly'){saveChoreWeeklyPlan(i,f);return}if(a==='chore-proof'){await completeChoreProof(i,f,j||'chores');return}if(a==='chore-rotation'){saveChoreRotation(i,f);return}if(a==='assign-room-chores'){assignRoomChores(f,new FormData(e.target).getAll('choices'));return}if(a==='add-room-chore'){addRoomChore(f);return}if(a==='family-profile'){await saveFamilyProfile(f);return}if(a==='family-member'){saveHouseholdMember(f);return}if(a==='todo-task'||a==='lists'){saveTodoTask(i,f);return}if(a==='room-chore-member'){const name=saveTaskAssignee({newPerson:f.name});if(!name)return alert('Enter a name.');chorePickerPerson=name;s.lastRoomChorePerson=name;roomPickNotice=name+' is ready to assign.';save();return}if(['chore-chart','meal-plan','grocery-item'].includes(a)){saveHouseholdEntry(a,i,f);return}if(a==='manual-account-balances'){saveManualAccounts(f);return}if(a==='savings-split'){saveSavingsAllocation(f);return}if(a==='remove-picked-bills'){removeChosenBills(f);return}if(a==='remove-calendar-selection'){removeSelectedCalendarEvents(f);return}if(a==='archive-medications'){archiveSelectedMedications(f);return}if(a==='medication-plan'){await saveMedicationPlan(i,f,j);return}if(['pet-profile','pet-reminder','pet-file','pet-shopping'].includes(a)){await savePetCare(a,i,j,f);return}if(a==='rx-fulfillment'){saveRxFulfillment(i,j,f);return}if(a==='refill-plan'){saveRefill(f);return}if(a==='day-route'){showDayRoute(f);return}if(a==='work-log'){saveWorkLog(i,f);return}if(a==='visit'){saveVisit(i,f);return}if(a==='follow-up'){saveFollowUp(f);return}if(a==='calendar-edit'){updateCalendarEntry(i,j,f);return}if(a==='vehicle-profile'){await saveVehicleProfile(i,f);return}if(a==='vehicle-service'){saveVehicleService(i,j,f);return}if(a==='event-media'){await saveEventMemories(i,new FormData(e.target).getAll('memories'));return}if(a==='peach-export'||a==='peach-preview'){await peachBackupForm(a,f,e.target.querySelector('button'));return}if(a==='icon'||a==='attach'){let b=s.bills[i],target=a==='icon'?b:b.payments[j],old={...target};let file=a==='icon'?f.photo:f.receipt;if(file?.size){if(file.size>20000000||(!file.type.startsWith('image/')&&file.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!['image/jpeg','image/png','image/webp',...(a==='attach'?['application/pdf']:[])].includes(file.type))return alert('Choose a supported image or PDF');try{target[a==='icon'?'photo':'receipt']=await readReceipt(file)}catch{return alert('Could not read file')}}if(a==='icon'){applyPlannerStyle(target,f);if(f.removephoto)delete target.photo}try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{for(let k of Object.keys(target))delete target[k];Object.assign(target,old);return alert('Storage full or unavailable. Not saved.')}openBill=a==='attach'?+i:null;render();alert(a==='icon'?'Icon saved':'Attachment saved');return}else if(a==='appearance'){s.textsize=f.textsize;s.graph=f.graph;s.animations=f.animations!=='off';s.showBillSetAsides=f.billsetaside!=='hide'}else if(a==='income')s.income=n;else if(a==='bill'){const card=f.loanEnabled&&f.loan_kind==='card',group=card&&f.creditGroup&&s.bills.some(b=>isCard(b)&&!b.removed&&b.loanGroup===f.creditGroup)?f.creditGroup:'';if(group&&s.bills.some(b=>!b.removed&&b.loanGroup===group&&b.date===f.date))return alert('A statement for this card already uses that due date. Edit the existing bill instead.');if(group&&s.bills.some(b=>!b.removed&&b.loanGroup===group&&b.date>f.date))return alert('Add a due date after the latest statement for this card.');if(!Number.isFinite(n)||(card?n<0:n<=0)||!f.name.trim()||!f.date)return alert('Enter a bill name, valid payment amount, and due date.');if(f.endDate&&f.endDate<f.date)return alert('Final payment date must be on or after the due date.');s.bills.push({uid:crypto.randomUUID(),name:f.name,amount:n,date:f.date,plan:0,payments:[],billPayUrl,payFrom:paidFromAccount(f),...(group?{loanGroup:group}:{}),repeat:card?'One-time':f.repeat,endDate:f.endDate||'',remind:Number(f.remind),anchor:Number(f.date.slice(-2))});applyPlannerStyle(s.bills.at(-1),f);setPayoff(s.bills[s.bills.length-1],f.payoff);setLoan(s.bills[s.bills.length-1],f);replaceCreditStatement(s.bills[s.bills.length-1],group);moneySection='Bills'}else if(a==='money-quick-plan'){const index=Number(f.check);if(!s.checks?.[index])return;selectedCheck=index;moneySection='Plan';render();window.scrollTo(0,0);return}else if(a==='checkadd'){if(!Number.isFinite(n)||n<0||!f.date)return;s.checks??=[];s.checks.push({name:f.name,date:f.date,frequency:f.frequency,expected:n,actual:null,allocations:{}});selectedCheck=s.checks.length-1}else if(a==='checkedit'){if(!Number.isFinite(n)||n<0||!f.date)return;let p=s.checks[selectedCheck];Object.assign(p,{name:f.name,date:f.date,frequency:f.frequency,expected:n});if(!p.generated&&p.series){for(let q of s.checks.filter(x=>x.generated&&x.series===p.series)){q.name=f.name;q.expected=n;q.frequency=f.frequency}}}else if(a==='essentialreserve'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].essentialReserve=n}else if(a==='schedule'){let obj=i==='bill'?s.bills.find(b=>b.uid===j):s.goals[Number(j)];if(!obj||!Number.isFinite(n)||n<0)return;if(f.endDate&&f.endDate<f.date)return alert('Last date must be on or after first date');obj.schedule={frequency:f.frequency,date:f.date,amount:n,source:f.source,endDate:f.endDate||''};if(i==='bill'){obj.endDate=f.endDate||'';setPayoff(obj,f.payoff);}}else if(a==='checkbatch'){let p=s.checks[selectedCheck];if(!p)return;let alloc={...p.allocations},cushions={...p.billCushions},sav={...p.savings},changed=new Set();for(let b of activePlannerItems(s.bills)){let key='bill_'+b.uid;if(!b.uid||!(key in f))continue;let v=Number(f[key]);if(!Number.isFinite(v)||v<0)return alert('Check planned amount for '+b.name);let split=splitPaycheckBillPlan(b,p,v);alloc[b.uid]=split.toward;if(split.cushion)cushions[b.uid]=split.cushion;else delete cushions[b.uid];changed.add(b.uid)}for(let j=0;j<s.goals.length;j++){let v=Number(f['saving_'+j]||0);if(!Number.isFinite(v)||v<0)return;sav[j]=v}commitPaycheckPlan(p,alloc,cushions,sav,changed);return}else if(a==='saveplan'){let p=s.checks[Number(f.check)];if(!p||!Number.isFinite(n)||n<0)return;p.savings??={};p.savings[i]=n}else if(a==='spending-split'){saveSpendingSplit(Number(i),f);return}else if(a==='account-card-balance'){saveAccountCardBalance(i,f.amount);return}else if(a==='direct-savings-deposit'){saveDirectDeposit(i,f,'savings');return}else if(a==='direct-house-deposit'){saveDirectDeposit(i,f,'house');return}else if(a==='direct-bills-deposit'){saveDirectDeposit(i,f);return}else if(a==='billdeposit'){saveBillsDeposit(selectedCheck,f.amount,!!f.future);return}else if(a==='checkactual'){if(!Number.isFinite(n)||n<0)return;s.checks[selectedCheck].actual=n}else if(a==='billallocate'||a==='checkallocate'){if(a==='billallocate')selectedCheck=Number(f.check);let b=s.bills.find(x=>x.uid===i),p=s.checks[selectedCheck];if(!b||!p||!Number.isFinite(n)||n<0)return;let split=splitPaycheckBillPlan(b,p,n),cushions={...p.billCushions};if(split.cushion)cushions[i]=split.cushion;else delete cushions[i];if(commitPaycheckPlan(p,{...p.allocations,[i]:split.toward},cushions,p.savings,new Set([i]))&&moneySection!=='Plan')alert('Paycheck allocation saved.'+(split.cushion?' Cushion: '+money(split.cushion)+'.':''));return}else if(a==='billsettings'){let b=s.bills[i];if(f.endDate&&f.endDate<(f.date||b.date))return alert('Final payment date must be on or after the due date.');b.billPayUrl=billPayUrl;b.payFrom=paidFromAccount(f);applyPlannerStyle(b,f);setPayoff(b,f.payoff);setLoan(b,f);b.endDate=f.endDate||'';if(b.schedule)b.schedule.endDate=b.endDate;b.repeat=isCard(b)?'One-time':f.repeat;b.remind=Number(f.remind);if(!b.nextCreated){if(f.date&&b.date!==f.date){b.date=f.date;b.anchor=Number(b.date.slice(-2))}else b.anchor||=Number(b.date.slice(-2));if(n>=paid(b)&&(n>0||isCard(b)))b.amount=n}openBill=null}else if(a==='plan'){if(!Number.isFinite(n)||n<0)return;if(n>0&&!schedulePhotoValidDate(f.planDate))return alert('Choose the date you plan to pay.');const b=s.bills[i];if(!b)return;if(!schedulePhotoValidDate(f.planDate))return alert('Choose the date you plan to pay.');b.plan=Math.min(n,billOwedCents(b)/100);b.planDate=f.planDate;if(b.plan>0&&f.repeatPlan==='on')setRecurringBillPlanRule(b,Math.min(Math.round(b.plan*100),b.reportedPastDue?.additional?Math.round(b.amount*100):Infinity),f.planDate);openBill=null}else if(a==='pay'){let b=s.bills[i];if(!b||b.removed||b.statementSuperseded||!Number.isFinite(n)||n<=0||Math.round(n*100)>billPaymentLimit(b))return alert('Enter an amount within the remaining balance');if((fixedPayoffBill(b)||f.recordSurface==='home'||f.recordSurface==='calendar')&&(!schedulePhotoValidDate(f.date)||f.date>today()))return alert('Choose the date you actually made the payment.');let attachment=null;if(f.receipt?.size){if(f.receipt.size>20000000||(!f.receipt.type.startsWith('image/')&&f.receipt.size>500000))return alert('Choose an image under 20 MB or PDF under 500 KB');if(!/^image\//.test(f.receipt.type)&&f.receipt.type!=='application/pdf')return alert('Choose an image or PDF');try{attachment=await readReceipt(f.receipt)}catch{return alert('Could not read attachment')}}if(Math.round(n*100)>billPaymentLimit(b))return alert('Balance changed; check amount');let oldPlan=Number(b.plan)||0;const payoffInstallment=fixedPayoffBill(b)?fixedPayoffPaymentCents(b):null;
 const arrears=b.reportedPastDue?.additional?Math.min(n,enteredPastDueRemaining(b)/100):0;
 const currentPlan=arrears>0&&schedulePhotoValidDate(b.date)&&(!b.planDate||b.planDate>=b.date)&&oldPlan<=b.amount;
 const planApplied=Math.min(oldPlan,currentPlan?Math.max(0,n-arrears):n);
