@@ -548,17 +548,17 @@ function todayAtAGlance(){
   const billWhen=bill=>bill.arranged?(bill.date<date?'Arrangement past due · ':'Arranged for ')+pretty(bill.date)+' · Originally due '+pretty(bill.originalDate):when(bill)+(bill.paymentArrangement&&!bill.paymentArrangement.date?' · Arrangement noted, no date':'');
   const row=(item,action,detail,amount='')=>'<button class="billrow glance-row planner-tinted"'+plannerAccent(item)+' '+action+'><span><strong>'+
     plannerItemLabel(item)+'</strong><small>'+esc(detail)+'</small></span>'+(amount?'<span>'+esc(amount)+'</span>':'')+'</button>';
-  const group=(key,label,items,draw,empty)=>{
+  const group=(key,label,items,draw,empty,extra='')=>{
     const hidden=s.homeGlanceHidden?.[key]===true;
     return '<div class="glance-group"><div class="glance-heading"><h3>'+label+'</h3>'+
       '<button type="button" data-glance-toggle="'+key+'" aria-controls="glance-'+key+'" aria-expanded="'+!hidden+
       '" aria-label="'+(hidden?'Show ':'Hide ')+label+'">'+(hidden?'Show':'Hide')+'</button></div>'+
       '<div id="glance-'+key+'"'+(hidden?' hidden':'')+'>'+
-      (items.length?items.map(draw).join(''):'<p class="muted">'+empty+'</p>')+'</div></div>';
+      (items.length?items.map(draw).join(''):'<p class="muted">'+empty+'</p>')+extra+'</div></div>';
   };
+  const billPlans=homeSavedBillPlans(date);
   return '<section aria-labelledby="today-glance"><h2 id="today-glance">Today at a glance</h2><div class="glance-grid">'+
-    group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),'No unpaid bills due this payday week')+
-    homeSavedBillPlans(date)+
+    group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),'No unpaid bills due this payday week',billPlans?'<div style="margin-top:10px;padding-top:8px;border-top:1px solid currentColor">'+billPlans+'</div>':'')+
     (earlier.length?group('pastBills','Past due from earlier weeks',earlier,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),''):'')+
     group('care','Past-due care reminders',care,item=>row(item,'data-page="Care"',
       [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No past-due care reminders')+
