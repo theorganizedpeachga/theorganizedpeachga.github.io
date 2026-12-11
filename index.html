@@ -117,6 +117,7 @@
 .home-chore-box-body{padding:.65rem .75rem}
 .home-chore-box-body h4,.home-chore-box-body p{margin:.45rem 0}
 .home-chore-box-body button{margin-top:.55rem}
+.home-chore-picker{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.65rem 0 0;font-weight:650}.home-chore-picker select{min-height:44px;width:auto;max-width:100%}
 .home-chore-device-note{margin:.35rem 0 0;font-size:.82rem}
 .chore-person{margin:.45rem 0;padding:0;border:1px solid #d7c8ce;border-radius:18px;background:#fffdfb;overflow:hidden}
 .chore-person-title{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;justify-content:space-between;margin:0;padding:.8rem .9rem;border-left:7px solid var(--ch-person);background:color-mix(in srgb,var(--ch-person) 13%,white);color:#30222b}
@@ -547,6 +548,13 @@ if(!Array.isArray(s.widgets))s.widgets=['income','bills','events','tasks'];
 const pretty=d=>d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}):'No date';
 function ring(label,p,color){p=Math.max(0,Math.min(100,Math.round(p||0)));return '<div class="ring"><div class="circle" style="--ring:'+color+';--pct:'+p+'%"><b>'+p+'%</b></div>'+label+'</div>'}
 const openHomeChoreCards=new Set();
+const localHomeChorePersonKey='peach-home-chore-person-v1';
+let homeChorePerson='';
+try{homeChorePerson=localStorage.getItem(localHomeChorePersonKey)||'';}catch{}
+function homeChorePeople(){
+  const hidden=new Set(choreHiddenPeople());
+  return [...new Map(householdMembers().filter(name=>!hidden.has(householdNameKey(name))).map(name=>[householdNameKey(name),name])).entries()];
+}
 function rememberHomeChoreCard(card){
   if(!card.isConnected)return;
   const key=card.dataset.homeChoreCard;
@@ -554,8 +562,10 @@ function rememberHomeChoreCard(card){
 }
 function homeChoreChecklists(date){
   const {from,to}=choreWeek(date);
-  const hidden=new Set(choreHiddenPeople());
-  const assigned=householdChoreRows().filter(({item})=>item.person?.trim()&&!hidden.has(householdNameKey(item.person))&&item.date>=from&&item.date<=to)
+  const hidden=new Set(choreHiddenPeople()),people=homeChorePeople();
+  const selected=people.some(([key])=>key===homeChorePerson)?homeChorePerson:(people.length===1?people[0][0]:'');
+  const assigned=householdChoreRows().filter(({item})=>selected&&item.person?.trim()&&!hidden.has(householdNameKey(item.person))&&
+    householdNameKey(item.person)===selected&&item.date>=from&&item.date<=to)
     .sort((a,b)=>a.item.date.localeCompare(b.item.date)||(a.item.time||'99:99').localeCompare(b.item.time||'99:99')||a.item.name.localeCompare(b.item.name));
   const row=({item,index,kind})=>'<label class="chore-summary-row"><input type="checkbox" data-check="'+(kind==='meal'?'meals':'chores')+':'+index+'" '+(item.done?'checked':'')+'><span><strong>'+
     (kind==='meal'?esc(cookingTaskName(item)):plannerItemLabel(item))+'</strong><small>'+
@@ -571,12 +581,14 @@ function homeChoreChecklists(date){
     const list=[...byDate].map(([day,items])=>(key==='week'?'<h4>'+esc(new Date(day+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}))+'</h4>':'')+items.map(row).join('')).join('');
     return '<details class="home-chore-box" data-home-chore-card="'+key+'" '+(openHomeChoreCards.has(key)?'open':'')+'>'+
       '<summary><strong>'+title+'</strong><small class="home-chore-box-count">'+
-      (counts.total?counts.left?counts.left+' left':'All done':'None assigned')+'</small></summary>'+
+      (!selected?'Choose your name':counts.total?counts.left?counts.left+' left':'All done':'None assigned')+'</small></summary>'+
       '<div class="home-chore-box-body">'+(key==='week'?'<p class="muted">'+esc(pretty(from)+' – '+pretty(to))+'</p>':'')+
-      (counts.total?'<p><strong>'+counts.done+' of '+counts.total+' done</strong></p>'+list:'<p>No assigned chores '+(key==='today'?'due today.':'this week.')+'</p>')+
+      (counts.total?'<p><strong>'+counts.done+' of '+counts.total+' done</strong></p>'+list:!selected?'<p>Choose your name above to see your chores.</p>':'<p>No assigned chores '+(key==='today'?'due today.':'this week.')+'</p>')+
       '<button type="button" data-page="Chores">Open Chores</button></div></details>';
   };
-  return '<div class="home-chore-boxes" aria-label="Assigned chores">'+
+  const picker=people.length?'<label class="home-chore-picker" for="home-chore-person">My chores <select id="home-chore-person">'+
+    '<option value="" disabled '+(!selected?'selected':'')+'>Choose your name</option>'+people.map(([key,name])=>'<option value="'+esc(key)+'" '+(key===selected?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>':'';
+  return picker+'<div class="home-chore-boxes" aria-label="Assigned chores">'+
     card('today','Chores today',assigned.filter(({item})=>item.date===date))+
     card('week','Chores this week',assigned)+'</div>'+
     (peachSharedChoresLink()?'<p class="muted home-chore-device-note">Shows chores saved on this device.</p>':'');
@@ -584,6 +596,16 @@ function homeChoreChecklists(date){
 document.addEventListener('toggle',event=>{
   if(event.target.matches?.('[data-home-chore-card]'))rememberHomeChoreCard(event.target);
 },true);
+document.addEventListener('change',event=>{
+  if(event.target.id!=='home-chore-person')return;
+  const key=event.target.value;
+  if(!key||!homeChorePeople().some(([id])=>id===key))return;
+  homeChorePerson=key;
+  try{localStorage.setItem(localHomeChorePersonKey,key);}catch{}
+  document.querySelectorAll('[data-home-chore-card]').forEach(rememberHomeChoreCard);
+  render();
+  $('home-chore-person')?.focus({preventScroll:true});
+});
 function homeCalendarEvents(date){
   return calendarEventEntries(date.slice(0,7)).filter(event=>event.date===date)
     .sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||a.name.localeCompare(b.name));
