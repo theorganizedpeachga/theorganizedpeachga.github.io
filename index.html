@@ -6119,7 +6119,7 @@ function choreChartTask({item,index,kind,former}){
   const detail=esc([pretty(item.date),item.choreWindow,frequency==='Choose days'?choreDayNames.filter(([day])=>item.repeatDays?.includes(day)).map(([,name])=>name.slice(0,3)).join(', '):frequency?frequency+' repeat':'',choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
   return '<article class="planner-tinted"'+plannerAccent(item)+'><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
     '> <span><strong>'+plannerItemLabel(item)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+(former&&item.person?' <small>· Completed by '+esc(item.person)+'</small>':'')+(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':'')+'</span></label>'+
-    choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+form('chore-chart:'+index,choreFields(item,true),'Save chore')+choreScheduleEditor(item,index)+
+    choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+choreScheduleEditor(item,index)+form('chore-chart:'+index,choreFields(item,true),'Save chore')+
     plannerRemoveButton('chores',index)+'</details></article>';
 }
 
