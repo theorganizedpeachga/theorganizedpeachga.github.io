@@ -53,6 +53,7 @@
 .chore-weekdays{border:1px solid #c69eb8;border-radius:.65rem;min-width:0}.chore-weekdays>div{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.4rem}.chore-weekdays label{min-height:44px;display:inline-flex;align-items:center;gap:.25rem;padding:0 .35rem}.chore-weekdays[hidden],.chore-turns[hidden]{display:none}.chore-turns label{display:grid;margin-top:.5rem;gap:.25rem}
 .room-checklist-panel{display:grid;gap:.65rem;padding:1rem;background:var(--card,#fff);border:1px solid rgba(124,82,113,.2);border-radius:1rem;min-width:0}.room-checklist-panel fieldset{min-width:0}.room-checklist-tools{display:grid;gap:.35rem;padding-top:.45rem;margin-top:.5rem;border-top:1px solid rgba(124,82,113,.2)}.room-checklist-tools form label{display:grid;gap:.3rem}.room-checklist-tools form input:not([type=checkbox]){max-width:100%;width:100%;box-sizing:border-box}
 .room-checklist-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .5rem;align-items:start;margin:.2rem 0}.room-pick-schedule{display:contents}.room-pick-schedule>select{width:auto;min-width:5.6rem;min-height:44px;max-width:100%}.room-pick-schedule>details{grid-column:1/-1;margin:0 0 .3rem}.room-pick-days{display:flex;gap:.35rem;flex-wrap:wrap}.room-pick-days label{min-height:44px;display:inline-flex;align-items:center;gap:.2rem}
+.room-time-tiles{display:flex;gap:.18rem;justify-content:flex-end;flex-wrap:nowrap}.room-time-tiles label{position:relative;display:inline-flex!important;min-width:2.6rem;min-height:44px;white-space:nowrap;margin:0!important}.room-time-tiles input[type=radio]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}.room-time-tiles span{display:flex;align-items:center;justify-content:center;padding:0 .38rem;min-height:44px;border-radius:.55rem;border:1px solid #bc99ae;font-size:.83rem;font-weight:700;pointer-events:none}.room-time-tiles input:checked+span{background:#f3d6e4;border-color:#925a7b;color:#3a2031}.room-time-tiles input:focus-visible+span{outline:2px solid currentColor;outline-offset:2px}
 </style><header><h1>🍑 The Organized Peach</h1>Pretty planning. Simplified living.</header><details class="peach-global-search" id="peach-search"><summary>⌕ Search Peach</summary><label for="peach-search-input">Search by name, person, or date</label><input id="peach-search-input" type="search" placeholder="A bill, appointment, or family member" autocomplete="off" maxlength="100"><div id="peach-search-status" class="muted" role="status">Type to search your saved planner.</div><div id="peach-search-results" class="peach-search-results"></div></details><main id="main"></main><nav id="nav"></nav><style>.billactions{flex-wrap:wrap}.bill-pay-link{display:inline-flex;align-items:center;min-height:44px;padding:9px 12px;border:1px solid #dfbdd0;border-radius:10px;background:#fff6fb;color:#49273a;font-weight:700;text-decoration:none}.bill-pay-link:focus-visible{outline:2px solid #67334d;outline-offset:2px}.bill-pay-host{display:block;overflow-wrap:anywhere;margin-top:6px}.bill-pay-fields{margin:10px 0;padding:10px 12px;border:1px solid #eedbe4;border-radius:12px}.bill-pay-fields legend{font-weight:700}.bill-pay-fields small{display:block;margin:6px 0}</style><style>.meal-week{display:grid;gap:10px;margin:14px 0}.meal-day{border:1px solid #eadbd4;border-radius:14px;padding:10px 12px;background:#fffdfb;min-width:0}.meal-day h3{margin:0 0 5px;font-size:1rem;color:#603d4e}.meal-card{margin:7px 0}.meal-card p,.meal-recipe p{margin:6px 0}.meal-lines{white-space:pre-wrap;overflow-wrap:anywhere}.meal-recipe{margin:7px 0}.meal-recipe summary{font-weight:650}.meal-recipe ol,.meal-recipe ul{margin:6px 0;padding-inline-start:23px}.meal-recipe li{margin:3px 0;overflow-wrap:anywhere}.meal-cook-row{padding:9px 0;border-top:1px solid #eadbd4}.meal-shop-links{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.meal-shop-links a{display:inline-flex;align-items:center;min-height:44px;padding:7px 12px;border-radius:10px;border:1px solid #dfbdd0;background:#fff6fb;color:#49273a;text-decoration:none;font-weight:650}.meal-shop-links a:focus-visible{outline:2px solid #67334d;outline-offset:2px}</style><style>
 .calcell.has-availability{position:relative;isolation:isolate;padding-bottom:.72rem}
 .calcell .cal-availability-bg{position:absolute;inset:0;display:flex;overflow:hidden;border-radius:inherit;z-index:-1;pointer-events:none}
@@ -5611,8 +5612,8 @@ function rememberRoomPick(person,date,checked,first,schedule=roomPickDraft(perso
 let roomChecklistEditFocus='';
 function roomPickScheduleFields(choice,pref){
   const id=esc(choice.id),name=esc(choice.name),window=pref?.window||'',days=pref?.days||[],next=esc(pref?.next||'');
-  return '<div class="room-pick-schedule"><select aria-label="Time of day for '+name+'" form="peach-room-assignment" data-room-schedule="'+id+'" name="roomWindow:'+id+'">'+
-    [['','Anytime'],['AM','AM'],['PM','PM']].map(([key,label])=>'<option value="'+key+'" '+(window===key?'selected':'')+'>'+label+'</option>').join('')+'</select>'+
+  return '<div class="room-pick-schedule"><div role="group" class="room-time-tiles" aria-label="Time of day for '+name+'">'+
+    [['AM','AM'],['PM','PM'],['','Anytime']].map(([key,label])=>'<label><input type="radio" aria-label="'+label+' for '+name+'" form="peach-room-assignment" data-room-schedule="'+id+'" name="roomWindow:'+id+'" value="'+key+'" '+(window===key?'checked':'')+'><span>'+label+'</span></label>').join('')+'</div>'+
     '<details '+(days.length?'open':'')+'><summary>Days'+(days.length?' ('+days.length+')':'')+'</summary><small>Repeat on these days each week. Leave blank to use the date and repeat setting below.</small>'+
     '<div class="room-pick-days">'+choreDayNames.map(([day,label])=>'<label><input type="checkbox" form="peach-room-assignment" data-room-schedule="'+id+'" aria-label="'+label+' for '+name+'" name="roomDay:'+id+':'+day+'" '+(days.includes(day)?'checked':'')+'> '+label.slice(0,3)+'</label>').join('')+'</div>'+
     '<label class="room-turn-next">Rotate weekly (optional)<textarea rows="2" maxlength="800" form="peach-room-assignment" data-room-schedule="'+id+'" name="roomNext:'+id+'" placeholder="Next people, one per line">'+next+'</textarea></label><small>Starts with the person selected above, then changes person each week.</small></details></div>';
@@ -5671,10 +5672,7 @@ function roomChoreChecklist(){
     if(!choice.taskHidden)group.choices.push(choice);
   }
   const checklist=[...groups].map(([key,{room,choices,templates}],roomIndex)=>{
-    const available=choices.filter(c=>!assigned.has(c.id));
     return '<fieldset class="room-checklist"><legend>'+esc(room)+'</legend>'+
-      (available.length?'<label>Pick now in '+esc(room)+' <select form="peach-room-assignment" id="room-first-'+roomIndex+'" data-room-first="'+esc(key)+'" '+(!person?'disabled':'')+'>'+
-        '<option value="">Choose an available chore</option>'+available.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join('')+'</select></label>':'')+
       choices.map(choice=>{
         const chores=assigned.get(choice.id);
         const checked=chores||draft.checked.includes(choice.id);
@@ -5684,7 +5682,7 @@ function roomChoreChecklist(){
       }).join('')+(choices.length?'':'<p>No visible checklist chores yet.</p>')+roomInlineTools(room,key,templates)+'</fieldset>';
   }).join('');
   return '<section aria-labelledby="room-chore-heading"><h3 id="room-chore-heading">Weekly room checklist</h3>'+
-    '<p class="muted">Choose a person, then use “Pick now” to put a chore on their list right away. Already taken chores are locked for the week. For manual assignments, check the remaining chores and tap Assign selected chores.</p>'+
+    '<p class="muted">Choose a person, check the chores you want, and tap Assign selected chores. Already taken chores stay locked for the week.</p>'+
     '<p id="room-pick-status" role="status" tabindex="-1">'+esc(roomPickNotice)+'</p><p><a href="#family-chore-lists">Go to personal lists</a></p>'+
     '<details class="item"><summary>＋ Add a person</summary>'+
     form('room-chore-member','<label>Name<input name="name" maxlength="100" required></label>','Save person')+'</details>'+
@@ -5694,7 +5692,7 @@ function roomChoreChecklist(){
       assignmentPersonField(person,'Pick or assign for',true,'room-chore-person',true).replace('<select','<select form="peach-room-assignment"')+checklist+
       '<label>Repeat selected assignments<select form="peach-room-assignment" id="room-chore-repeat" name="repeat"><option value="">Just once</option>'+
       choreFrequencies.map(freq=>'<option value="'+freq+'" '+(roomAssignRepeat===freq?'selected':'')+'>'+freq+'</option>').join('')+
-      '</select></label><small>This applies to the checked chores when you tap Assign selected chores. Picks are always one-time.</small><button class="primary" type="submit" form="peach-room-assignment">Assign selected chores</button></div>'+
+      '</select></label><small>This applies to the checked chores when you tap Assign selected chores. Use Days on a chore for its own schedule.</small><button class="primary" type="submit" form="peach-room-assignment">Assign selected chores</button></div>'+
     '<details class="item"><summary>＋ Add a room or checklist chore</summary>'+
       form('add-room-chore','<label>Room<input name="room" list="chore-room-names" maxlength="100" required></label>'+
         '<datalist id="chore-room-names">'+[...groups.values()].map(group=>'<option value="'+esc(group.room)+'"></option>').join('')+'</datalist>'+
