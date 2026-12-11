@@ -2782,7 +2782,7 @@ function manualAccountCard(key,label,emoji,color,entry){
     '<strong>'+esc(shown)+'</strong>'+
     (exists&&schedulePhotoValidDate(entry.date)?small('Bank balance as of '+pretty(entry.date)):'')+
     (spendingPlan?small((exists?money(Math.abs(spending.total))+' ':'')+(spending.total<0?'short in this week’s plan':'Planned into Spending this week')):'')+
-    (key==='bills'?(bills?.topUp?'<span class="peach-shortfall">Add '+esc(money(bills.topUp/100))+' · by '+esc(pretty(bills.firstShort))+'</span>':bills?small('Projected after bills: '+money(bills.end/100)):small('Update today’s balance to check for a shortage')):'')+'</button>';
+    (key==='bills'?(bills?.topUp?'<span class="peach-shortfall">Add '+esc(money(bills.firstTopUp/100))+' by '+esc(pretty(bills.firstShort))+'</span>'+(bills.topUp>bills.firstTopUp?small(money(bills.topUp/100)+' total over the next 7 days'):''):bills?small('Projected after bills: '+money(bills.end/100)):small('Update today’s balance to check for a shortage')):'')+'</button>';
 }
 function manualAccountBalanceForm(key,label,entry){
   return form('account-card-balance:'+key,'<label>'+esc(label)+' balance ($)<input name="amount" inputmode="decimal" maxlength="18" value="'+
@@ -2867,24 +2867,30 @@ function billAccountProjection(balance,day,last){
   for(const bill of billAccountObligations(day,last)){
     const row=rowFor(bill.date);row.outgoing+=bill.cents;if(!row.names.includes(bill.name))row.names.push(bill.name);
   }
-  let running=balance.cents,min=running,netMin=running,lowestDate=day,firstShort=running<0?day:null;
+  let running=balance.cents,min=Math.min(0,running),netMin=running,lowestDate=day,firstShort=running<0?day:null;
+  const topUps=running<0?[{date:day,cents:-running}]:[];
   const rows=[...byDay.values()].sort((a,b)=>a.date.localeCompare(b.date));
   for(const row of rows){
     const beforeDeposit=running-row.outgoing;
     if(beforeDeposit<0&&!firstShort)firstShort=row.date;
-    if(beforeDeposit<min){min=beforeDeposit;lowestDate=row.date;}
+    if(beforeDeposit<min){
+      const needed=min-beforeDeposit,prior=topUps[topUps.length-1];
+      if(prior?.date===row.date)prior.cents+=needed;
+      else topUps.push({date:row.date,cents:needed});
+      min=beforeDeposit;lowestDate=row.date;
+    }
     running=beforeDeposit+row.incoming;row.after=running;
     netMin=Math.min(netMin,running);
   }
-  return {last,rows,end:running,topUp:Math.max(0,-min),netTopUp:Math.max(0,-netMin),firstShort,lowestDate};
+  return {last,rows,end:running,topUp:Math.max(0,-min),netTopUp:Math.max(0,-netMin),firstShort,lowestDate,topUps,firstTopUp:topUps[0]?.cents||0};
 }
 function billAccountProjectionView(balance){
   const day=today(),x=billAccountProjection(balance,day);
   if(!x)return '<h4>Will this account go negative?</h4><p>Enter today’s actual Bill account balance below to see how much you may need to add.</p>';
   return '<h4>Will this account go negative?</h4><p>Next seven days · '+pretty(day)+' – '+pretty(x.last)+'</p><div class="grid">'+
-    (x.topUp?'<div class="tile"><span class="peach-shortfall">Add '+esc(money(x.topUp/100))+' to cover bills</span></div>':tile('No top-up projected',money(0)))+
+    (x.topUp?'<div class="tile"><span class="peach-shortfall">Add '+esc(money(x.firstTopUp/100))+' by '+esc(pretty(x.firstShort))+'</span></div>':tile('No top-up projected',money(0)))+
     tile('Projected ending balance',money(x.end/100))+'</div>'+
-    (x.topUp?'<p>First possible shortfall: '+pretty(x.firstShort)+'.</p>':'')+
+    (x.topUps.length>1?'<p><strong>'+esc(money(x.topUp/100))+' total needed over the next 7 days.</strong></p><ul>'+x.topUps.map((step,i)=>'<li>Add '+esc(money(step.cents/100))+(i?' more':'')+' by '+esc(pretty(step.date))+'</li>').join('')+'</ul>':'')+
     '<small>Estimate from today’s bank balance, unpaid bills and plans assigned to Bills, and scheduled deposits not marked received. To allow for clearing order, the top-up assumes bills can debit before a same-day deposit. Enter a balance that includes deposits already received.</small>'+
     (x.rows.length?'<details><summary>See the day-by-day estimate</summary>'+x.rows.map(row=>'<p><strong>'+pretty(row.date)+'</strong> · Deposits '+money(row.incoming/100)+' · Bills '+money(row.outgoing/100)+' · After '+money(row.after/100)+(row.names.length?'<br>'+esc(row.names.join(', ')):'')+'</p>').join('')+'</details>':'');
 }
