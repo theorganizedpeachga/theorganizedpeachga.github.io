@@ -1598,19 +1598,21 @@ async function loanStatementImportText(files,pasted,report){
 }
 function loanImportFields(){
   return '<details data-loan-prefill><summary>Prefill from a loan statement (optional)</summary><p>Choose a screenshot, a PDF with selectable text, or a plain text file. Screenshots are read on this device and fill a draft automatically. Check every number before saving.</p>'+
-    '<label>Loan statement or screenshots<input type="file" data-loan-statement-file multiple accept=".pdf,.txt,application/pdf,text/plain,image/*"></label>'+
+    '<label>Choose screenshots from Photos<input type="file" data-loan-photo-file multiple accept="image/*"></label>'+
+    '<label>Choose a PDF or text file<input type="file" data-loan-statement-file multiple accept=".pdf,.txt,application/pdf,text/plain"></label>'+
     '<label>Or paste statement text<textarea data-loan-statement-text rows="3" maxlength="40000" placeholder="Principal balance, interest rate, principal + interest payment…"></textarea></label>'+
     '<button type="button" data-read-loan-statement>Fill blank loan fields</button><p data-loan-import-status role="status"></p><details><summary>Starting a brand-new loan?</summary><button type="button" data-new-loan-principal>Use the financed amount as the starting balance</button><button type="button" data-new-loan-pi>Use payment as principal + interest only</button><p>Use the first option only before any payments. Use the second only if the regular payment has no separately added charges or fees.</p></details><button type="button" data-preview-loan-draft>Preview payoff estimate</button><p data-loan-preview-status role="status"></p></details>';
 }
 document.addEventListener('click',async event=>{
   const btn=event.target.closest('[data-read-loan-statement]');if(!btn)return;
   const form=btn.form,block=btn.closest('details'),status=block.querySelector('[data-loan-import-status]');
-  const input=block.querySelector('[data-loan-statement-file]'),paste=block.querySelector('[data-loan-statement-text]');
-  if(!input.files.length&&!paste.value.trim()){status.textContent='Choose a statement or paste its text first.';return;}
+  const input=block.querySelector('[data-loan-statement-file]'),photos=block.querySelector('[data-loan-photo-file]'),paste=block.querySelector('[data-loan-statement-text]');
+  const files=[...photos.files,...input.files];
+  if(!files.length&&!paste.value.trim()){status.textContent='Choose a screenshot or statement, or paste its text first.';return;}
   btn.disabled=true;status.textContent='Reading the statement on this device…';
   try{
-    input.disabled=true;
-    const statement=await loanStatementImportText([...input.files],paste.value.trim(),text=>{if(form.isConnected)status.textContent=text;});
+    input.disabled=true;photos.disabled=true;
+    const statement=await loanStatementImportText(files,paste.value.trim(),text=>{if(form.isConnected)status.textContent=text;});
     const card=form.elements.namedItem('loan_kind')?.value==='card';
     const values=card?creditStatement(statement):parseLoanStatement(statement);block._loanTiming=loanStatementTiming(statement);
     if(!form.isConnected)return;
@@ -1628,11 +1630,16 @@ document.addEventListener('click',async event=>{
     status.textContent=err?.name==='PasswordException'?'This PDF is password-protected. Paste the relevant text or enter the fields manually.':
       /^(?:The PDF reader|Calculator|This looks|Choose|Pick|The screenshot reader timed|No readable text)/.test(detail)?detail:
       'Couldn’t read that file on this device. Try a clear screenshot or paste the relevant text.';
-  }finally{btn.disabled=false;input.disabled=false;}
+  }finally{btn.disabled=false;input.disabled=false;photos.disabled=false;}
 });
 document.addEventListener('change',event=>{
-  const input=event.target.closest?.('[data-loan-statement-file]');
-  if(input&&[...input.files].some(loanImageFile))input.closest('details')?.querySelector('[data-read-loan-statement]')?.click();
+  const input=event.target.closest?.('[data-loan-photo-file],[data-loan-statement-file]');
+  if(!input?.files.length)return;
+  const block=input.closest('details');
+  const photoMode=input.hasAttribute('data-loan-photo-file');
+  const other=block?.querySelector(photoMode?'[data-loan-statement-file]':'[data-loan-photo-file]');
+  if(other)other.value='';
+  if(photoMode)block?.querySelector('[data-read-loan-statement]')?.click();
 });
 function loanContactsForm(l){
   return '<label>Lender or loan servicer<input name="loan_lenderName" maxlength="100" value="'+esc(l.lenderName||'')+'"></label>'+
