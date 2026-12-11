@@ -16,7 +16,16 @@
 .peach-sky-options{margin-top:6px}
 .peach-sky-options small{display:block;margin-top:6px}
 
-</style><header><h1>🍑 The Organized Peach</h1>Pretty planning. Simplified living.</header><main id="main"></main><nav id="nav"></nav><style>.billactions{flex-wrap:wrap}.bill-pay-link{display:inline-flex;align-items:center;min-height:44px;padding:9px 12px;border:1px solid #dfbdd0;border-radius:10px;background:#fff6fb;color:#49273a;font-weight:700;text-decoration:none}.bill-pay-link:focus-visible{outline:2px solid #67334d;outline-offset:2px}.bill-pay-host{display:block;overflow-wrap:anywhere;margin-top:6px}.bill-pay-fields{margin:10px 0;padding:10px 12px;border:1px solid #eedbe4;border-radius:12px}.bill-pay-fields legend{font-weight:700}.bill-pay-fields small{display:block;margin:6px 0}</style><style>.meal-week{display:grid;gap:10px;margin:14px 0}.meal-day{border:1px solid #eadbd4;border-radius:14px;padding:10px 12px;background:#fffdfb;min-width:0}.meal-day h3{margin:0 0 5px;font-size:1rem;color:#603d4e}.meal-card{margin:7px 0}.meal-card p,.meal-recipe p{margin:6px 0}.meal-lines{white-space:pre-wrap;overflow-wrap:anywhere}.meal-recipe{margin:7px 0}.meal-recipe summary{font-weight:650}.meal-recipe ol,.meal-recipe ul{margin:6px 0;padding-inline-start:23px}.meal-recipe li{margin:3px 0;overflow-wrap:anywhere}.meal-cook-row{padding:9px 0;border-top:1px solid #eadbd4}.meal-shop-links{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.meal-shop-links a{display:inline-flex;align-items:center;min-height:44px;padding:7px 12px;border-radius:10px;border:1px solid #dfbdd0;background:#fff6fb;color:#49273a;text-decoration:none;font-weight:650}.meal-shop-links a:focus-visible{outline:2px solid #67334d;outline-offset:2px}</style><style>
+
+.peach-global-search{position:sticky;top:0;z-index:15;max-width:650px;margin:0 auto;padding:5px 14px;background:#fff9f5;border-bottom:1px solid #eadce3;color:#241b24}
+.peach-global-search summary{min-height:38px;padding:8px 2px;cursor:pointer}
+.peach-global-search label{display:block;margin-top:4px}
+.peach-global-search input{display:block;width:100%;margin:4px 0 6px;font-size:16px}
+.peach-search-results{max-height:min(43vh,340px);overflow:auto;overscroll-behavior:contain}
+.peach-search-results button{display:block;width:100%;margin:5px 0;text-align:left;background:white;overflow-wrap:anywhere}
+.peach-search-results small{display:block;font-weight:400;margin-top:2px}
+
+</style><header><h1>🍑 The Organized Peach</h1>Pretty planning. Simplified living.</header><details class="peach-global-search" id="peach-search"><summary>⌕ Search Peach</summary><label for="peach-search-input">Search by name, person, or date</label><input id="peach-search-input" type="search" placeholder="A bill, appointment, or family member" autocomplete="off" maxlength="100"><div id="peach-search-status" class="muted" role="status">Type to search your saved planner.</div><div id="peach-search-results" class="peach-search-results"></div></details><main id="main"></main><nav id="nav"></nav><style>.billactions{flex-wrap:wrap}.bill-pay-link{display:inline-flex;align-items:center;min-height:44px;padding:9px 12px;border:1px solid #dfbdd0;border-radius:10px;background:#fff6fb;color:#49273a;font-weight:700;text-decoration:none}.bill-pay-link:focus-visible{outline:2px solid #67334d;outline-offset:2px}.bill-pay-host{display:block;overflow-wrap:anywhere;margin-top:6px}.bill-pay-fields{margin:10px 0;padding:10px 12px;border:1px solid #eedbe4;border-radius:12px}.bill-pay-fields legend{font-weight:700}.bill-pay-fields small{display:block;margin:6px 0}</style><style>.meal-week{display:grid;gap:10px;margin:14px 0}.meal-day{border:1px solid #eadbd4;border-radius:14px;padding:10px 12px;background:#fffdfb;min-width:0}.meal-day h3{margin:0 0 5px;font-size:1rem;color:#603d4e}.meal-card{margin:7px 0}.meal-card p,.meal-recipe p{margin:6px 0}.meal-lines{white-space:pre-wrap;overflow-wrap:anywhere}.meal-recipe{margin:7px 0}.meal-recipe summary{font-weight:650}.meal-recipe ol,.meal-recipe ul{margin:6px 0;padding-inline-start:23px}.meal-recipe li{margin:3px 0;overflow-wrap:anywhere}.meal-cook-row{padding:9px 0;border-top:1px solid #eadbd4}.meal-shop-links{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.meal-shop-links a{display:inline-flex;align-items:center;min-height:44px;padding:7px 12px;border-radius:10px;border:1px solid #dfbdd0;background:#fff6fb;color:#49273a;text-decoration:none;font-weight:650}.meal-shop-links a:focus-visible{outline:2px solid #67334d;outline-offset:2px}</style><style>
 .calcell.has-availability{position:relative;isolation:isolate;padding-bottom:.72rem}
 .calcell .cal-availability-bg{position:absolute;inset:0;display:flex;overflow:hidden;border-radius:inherit;z-index:-1;pointer-events:none}
 .cal-availability-bg i{flex:1;min-width:0;background:color-mix(in srgb,var(--availability-color) 18%,white);border-bottom:5px solid var(--availability-color)}
@@ -2261,7 +2270,7 @@ function removeSelectedCalendarEvents(fields){
   catch{return alert('Peach couldn’t save the change. Your events are unchanged.');}
   s=pending;calendarRemovalNotice='Removed '+count+(count===1?' event.':' events.');render();
 }
-function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=[...calendarEventEntries(calMonth),...vehicleCalendarEntries(calMonth),...projectedQuarterlyBills(calMonth),...datedPaymentsOnCalendar(),...s.bills.flatMap((b,i)=>{if(b.removed)return [];let a=[{name:b.name+' · '+money(paid(b)>=b.amount?b.amount:b.amount-paid(b)),date:b.date,kind:'Bill',bill:i,accent:b.accent,emoji:b.emoji,done:paid(b)>=b.amount,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&paid(b)<b.amount){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).filter(({item})=>!rxReminderPaused(item)).map(({item,index})=>({...item,kind:'Care',source:'care',index})),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])].filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false&&(!s.calendarPerson||entry.kind==='Family vacation'||householdNameKey(entry.person||'')===householdNameKey(s.calendarPerson)));let colors={Bill:'#f6b3a0','Planned payment':'#ffe7c6',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarCountdowns()+calendarPersonFilter()+calendarFilters()+calendarAvailabilityLegend(entries.filter(x=>x.date?.startsWith(calMonth)))+schedulePhotoView(calDay)+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key),available=calendarAvailabilityForDay(items),chips=items.filter(x=>!isCalendarAvailability(x.kind));h+='<button class="calcell '+(key===calDay?'chosen':'')+(available.length?' has-availability':'')+'" data-calday="'+key+'" '+(available.length?'aria-label="'+esc(pretty(key)+' · '+available.map(p=>p.name+(p.family?'':(p.work?' works':'')+(p.away?' away':''))).join(', ')+' · '+chips.length+' other entries')+'" ':'')+'>'+calendarAvailabilityBands(available)+'<strong>'+n+'</strong><span>'+chips.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+(styleColor(x.accent)?';box-shadow:inset 0 -3px '+styleColor(x.accent):'')+'">'+plannerItemLabel(x,x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(chips.length>3?'<small>+'+(chips.length-3)+'</small>':'')+'</span></button>'}h+='</div><h3>'+pretty(calDay)+'</h3>'+calendarRemovalView(calDay)+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry'+(isCalendarAvailability(x.kind)?' calendar-availability-entry':'')+'" style="background:'+(isCalendarAvailability(x.kind)?'#fffafc':x.color||colors[x.kind]||colors.Event)+(isCalendarAvailability(x.kind)?';--availability-color:'+(x.kind==='Family vacation'?'#745594':familyProfile(x.person||'').color):styleColor(x.accent)?';border-left:5px solid '+styleColor(x.accent):'')+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time+(x.endTime?'–'+x.endTime:'')):'')+'</small><strong>'+plannerItemLabel(x)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+'<button data-page="Care">Open medication schedules</button>':'')+(x.vehicleId?'<button type="button" data-open-vehicle="'+esc(x.vehicleId)+'">Open vehicle history</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option><option>Work shift</option><option>Unavailable</option><option>Family vacation</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Start time (optional)<input type="time" name="time"></label><label>End time (optional)<input type="time" name="endTime"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+calendarRepeatFields()+availabilityThroughField()+countdownField()+householdPersonField(),'Add to calendar')+'</details>'+vehicleMaintenanceView();return h}
+function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=[...calendarEventEntries(calMonth),...vehicleCalendarEntries(calMonth),...projectedQuarterlyBills(calMonth),...datedPaymentsOnCalendar(),...s.bills.flatMap((b,i)=>{if(b.removed)return [];let a=[{name:b.name+' · '+money(paid(b)>=b.amount?b.amount:b.amount-paid(b)),date:b.date,kind:'Bill',bill:i,accent:b.accent,emoji:b.emoji,done:paid(b)>=b.amount,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&paid(b)<b.amount){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).filter(({item})=>!rxReminderPaused(item)).map(({item,index})=>({...item,kind:'Care',source:'care',index})),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])].filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false&&(!s.calendarPerson||entry.kind==='Family vacation'||householdNameKey(entry.person||'')===householdNameKey(s.calendarPerson)));let colors={Bill:'#f6b3a0','Planned payment':'#ffe7c6',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarCountdowns()+calendarPersonFilter()+calendarFilters()+calendarAvailabilityLegend(entries.filter(x=>x.date?.startsWith(calMonth)))+schedulePhotoView(calDay)+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key),available=calendarAvailabilityForDay(items),chips=items.filter(x=>!isCalendarAvailability(x.kind));h+='<button class="calcell '+(key===calDay?'chosen':'')+(available.length?' has-availability':'')+'" data-calday="'+key+'" '+(available.length?'aria-label="'+esc(pretty(key)+' · '+available.map(p=>p.name+(p.family?'':(p.work?' works':'')+(p.away?' away':''))).join(', ')+' · '+chips.length+' other entries')+'" ':'')+'>'+calendarAvailabilityBands(available)+'<strong>'+n+'</strong><span>'+chips.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+(styleColor(x.accent)?';box-shadow:inset 0 -3px '+styleColor(x.accent):'')+'">'+plannerItemLabel(x,x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(chips.length>3?'<small>+'+(chips.length-3)+'</small>':'')+'</span></button>'}h+='</div><h3 id="peach-selected-calendar-day">'+pretty(calDay)+'</h3>'+calendarRemovalView(calDay)+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry'+(isCalendarAvailability(x.kind)?' calendar-availability-entry':'')+'" style="background:'+(isCalendarAvailability(x.kind)?'#fffafc':x.color||colors[x.kind]||colors.Event)+(isCalendarAvailability(x.kind)?';--availability-color:'+(x.kind==='Family vacation'?'#745594':familyProfile(x.person||'').color):styleColor(x.accent)?';border-left:5px solid '+styleColor(x.accent):'')+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time+(x.endTime?'–'+x.endTime:'')):'')+'</small><strong>'+plannerItemLabel(x)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+'<button data-page="Care">Open medication schedules</button>':'')+(x.vehicleId?'<button type="button" data-open-vehicle="'+esc(x.vehicleId)+'">Open vehicle history</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option><option>Work shift</option><option>Unavailable</option><option>Family vacation</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Start time (optional)<input type="time" name="time"></label><label>End time (optional)<input type="time" name="endTime"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+calendarRepeatFields()+availabilityThroughField()+countdownField()+householdPersonField(),'Add to calendar')+'</details>'+vehicleMaintenanceView();return h}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-calday],[data-calstep],[data-calbill],[data-calseries],[data-calendar-colors]');if(!b)return;if(b.hasAttribute('data-calendar-colors')){page='Home';render();const settings=$('family-settings');if(settings){settings.open=true;settings.scrollIntoView({block:'start'});}}else if(b.dataset.calseries){calDay=b.dataset.calseries;calMonth=calDay.slice(0,7);render()}else if(b.dataset.calday){calDay=b.dataset.calday;render()}else if(b.dataset.calstep){let d=new Date(calMonth+'-01T12:00:00');d.setMonth(d.getMonth()+Number(b.dataset.calstep));calMonth=dateKey(d).slice(0,7);calDay=calMonth+'-01';render()}else{page='Money';moneySection='Bills';openBill=Number(b.dataset.calbill);render();document.getElementById('billpanel'+openBill)?.scrollIntoView({block:'center'})}});
 let selectedCheck=0;
 let weekOffset=0;
@@ -5217,7 +5226,7 @@ function cookingChoreCard(item,index,withProof=false){
     (withProof?(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':''):'')+'</p>'+familyBadge(item.person)+mealRecipeDetails(item,index)+(withProof?choreCompletionTools(item,index,'meals'):'')+'</article>';
 }
 function mealPlanCard(item,index){
-  return '<article class="item meal-card"><strong>'+esc(item.name)+'</strong><p>'+
+  return '<article class="item meal-card" id="peach-meal-record-'+index+'"><strong>'+esc(item.name)+'</strong><p>'+
     esc([pretty(item.date),item.slot||'Dinner',item.time?routeClock(routeClockMinutes(item.time)):'',item.person?'Cook: '+item.person:'Cook not assigned',item.done?'Done':''].filter(Boolean).join(' · '))+
     '</p>'+mealRecipeDetails(item,index)+'<details><summary>Edit meal</summary>'+form('meal-plan:'+index,mealFields(item,true),'Save meal')+
     plannerRemoveButton('meals',index)+'</details></article>';
@@ -5225,7 +5234,7 @@ function mealPlanCard(item,index){
 function savedMealRecipeView(){
   const recipes=mealRecipeList();
   return '<details class="item"><summary>Saved recipes ('+recipes.length+')</summary>'+
-    (recipes.length?recipes.map((recipe,i)=>'<details class="meal-day"><summary><strong>'+esc(recipe.name)+'</strong></summary>'+
+    (recipes.length?recipes.map((recipe,i)=>'<details class="meal-day" id="peach-recipe-record-'+i+'"><summary><strong>'+esc(recipe.name)+'</strong></summary>'+
       mealRecipeDetails(recipe,null,true)+'<button type="button" data-plan-recipe="'+i+'">Plan this recipe</button></details>').join(''):
       '<p>No recipes saved yet. Use Plan a meal to add your first one.</p>')+'</details>';
 }
@@ -5635,6 +5644,103 @@ document.addEventListener('click',async event=>{
   catch(e){peachBackupStatus=e instanceof Error?e.message:'Could not restore the backup. Your current entries were kept.';}
   finally{peachBackupBusy=false;render();}
 });
+
+function peachSearchText(value){
+  return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+}
+function peachSearchEntries(){
+  const rows=[];
+  const collect=(items,section,kind,extra=()=>({}))=>{
+    for(const {item,index} of indexedPlannerItems(items||[])){
+      const name=String(item.name??'').trim();
+      if(!name)continue;
+      const details=extra(item,index);
+      const date=schedulePhotoValidDate(details.date??item.date)?(details.date??item.date):'';
+      const person=String(details.person??item.person??'').trim();
+      rows.push({name,person,section,kind,index,date,done:!!(details.done??item.done),extra:details.extra||''});
+    }
+  };
+  collect(s.bills,'Bills','bill',b=>({done:Array.isArray(b.payments)&&paid(b)>=b.amount}));
+  collect(s.events,'Calendar','event',x=>({extra:[x.category,x.dayPlanKind,x.location,/appt|appointment|doctor|\bdr\b/i.test([x.category,x.dayPlanKind,x.name].join(' '))?'doctor dr appt appointment':''].filter(Boolean).join(' ')}));
+  collect(s.datedPaymentPlans,'Bills','external-plan');
+  collect(s.chores,'Chores','chore');
+  collect(s.meals,'Meals','meal');
+  collect(mealRecipeList(),'Meals','recipe');
+  collect(s.lists,'Lists','list',x=>({extra:x.store||''}));
+  collect(s.care,'Care','care');
+  const meds=(s.medicationPlans||[]).filter(x=>!medicationIsArchived(x)&&x.current!==false);
+  collect(meds,'Care','medication',()=>({extra:'meds medication'}));
+  collect(meds.filter(x=>schedulePhotoValidDate(x.refillDate)||medicationRefillCallDate(x)).map(x=>({
+    name:'Refill · '+x.name,person:x.person,date:schedulePhotoValidDate(x.refillDate)?x.refillDate:medicationRefillCallDate(x)
+  })),'Care','medication',()=>({extra:'meds medication pharmacy refill'}));
+  collect((s.workLog||[]).map(x=>({...x,name:'Logged work hours'})),'Calendar','work-log',()=>({extra:'timesheet payroll work schedule'}));
+  collect((s.vehicles||[]).map(x=>({...x,name:x.label})),'Calendar','vehicle');
+  return rows;
+}
+function peachSearchMatch(rows,raw){
+  const query=peachSearchText(raw);
+  if(!query)return [];
+  const tokens=query.split(' '),compact=q=>q.replaceAll(' ','');
+  return rows.flatMap(row=>{
+    const name=peachSearchText(row.name),person=peachSearchText(row.person);
+    const phrase=peachSearchText([row.name,row.person,row.section,row.extra,row.date,row.date?pretty(row.date):''].join(' '));
+    if(!tokens.every(t=>phrase.includes(t))&&!compact(name).includes(compact(query))&&!compact(person).includes(compact(query)))return [];
+    const rank=(name===query||person===query||compact(name)===compact(query)?0:name.startsWith(query)||person.startsWith(query)?1:2)+(row.done?3:0);
+    return [{row,rank}];
+  }).sort((a,b)=>a.rank-b.rank||a.row.name.localeCompare(b.row.name)||b.row.date.localeCompare(a.row.date)).map(x=>x.row);
+}
+let peachSearchCurrent=[];
+function paintPeachSearch(){
+  const input=$('peach-search-input'),out=$('peach-search-results'),status=$('peach-search-status');
+  if(!input||!out||!status)return;
+  const query=input.value.trim(),matches=query?peachSearchMatch(peachSearchEntries(),query):[];
+  peachSearchCurrent=matches.slice(0,25);
+  status.textContent=!query?'Type to search your saved planner.':!matches.length?'No matches. Try a shorter word or a first name.':matches.length>25?'Showing 25 of '+matches.length+' results. Add another word to narrow it down.':matches.length+' '+(matches.length===1?'result':'results');
+  out.innerHTML=peachSearchCurrent.map((row,i)=>'<button type="button" data-peach-search-result="'+i+'"><strong>'+esc(row.name)+'</strong><small>'+esc([row.section,row.person,row.date?pretty(row.date):''].filter(Boolean).join(' · '))+'</small></button>').join('');
+}
+function openPeachSearchResult(row){
+  if(!row)return;
+  $('peach-search').open=false;
+  let target=null;
+  if(row.kind==='bill'){
+    page='Money';moneySection='Bills';openBill=row.index;render();target=$('billpanel'+row.index);
+  }else if(row.kind==='external-plan'){
+    page='Money';moneySection='Bills';render();target=$('dated-payment-plans');if(target)target.open=true;
+  }else if(row.kind==='work-log'){
+    page='Calendar';if(row.date)workWeekDate=row.date;render();target=$('weekly-work-log');if(target)target.open=true;
+  }else if(row.section==='Calendar'){
+    page='Calendar';if(row.date){calDay=row.date;calMonth=row.date.slice(0,7);}render();
+    if(row.date)target=[...document.querySelectorAll('.calentry strong')].find(el=>peachSearchText(el.textContent).includes(peachSearchText(row.name)))||$('peach-selected-calendar-day');
+  }else{
+    page=row.section;
+    if(row.section==='Chores'&&row.date)chorePickerDate=row.date;
+    if(row.section==='Meals'&&row.date)mealViewDate=row.date;
+    if(row.section==='Lists'&&row.date)groceryViewDate=row.date;
+    if(row.kind==='medication')medicationOpenPerson=householdNameKey(row.person);
+    render();
+    if(row.kind==='meal')target=$('peach-meal-record-'+row.index);
+    if(row.kind==='recipe'){target=$('peach-recipe-record-'+row.index);if(target){target.open=true;target.parentElement.open=true;}}
+    if(row.kind==='list'||row.kind==='care')target=document.querySelector('[data-check="'+row.section.toLowerCase()+':'+row.index+'"]')?.closest('.item');
+    if(row.kind==='medication'||row.kind==='chore'||row.kind==='vehicle'||!target){
+      const main=$('main');if(!target)target=[...main.querySelectorAll('strong,summary,h2,h3,h4')].find(x=>peachSearchText(x.textContent)===peachSearchText(row.name));
+      for(let el=target;el&&el!==main;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
+    }
+  }
+  if(target)target.scrollIntoView({block:'center'});else window.scrollTo(0,0);
+}
+document.addEventListener('input',event=>{if(event.target.id==='peach-search-input')paintPeachSearch();});
+document.addEventListener('toggle',event=>{if(event.target.id==='peach-search'&&event.target.open)paintPeachSearch();},true);
+document.addEventListener('click',event=>{
+  const result=event.target.closest('[data-peach-search-result]');
+  if(result)openPeachSearchResult(peachSearchCurrent[Number(result.dataset.peachSearchResult)]);
+});
+document.addEventListener('keydown',event=>{
+  const index=$('peach-search');
+  if(!index?.open||!index.contains(event.target))return;
+  if(event.key==='Escape'){event.preventDefault();index.open=false;index.querySelector('summary')?.focus();}
+  if(event.key==='Enter'&&event.target.id==='peach-search-input'&&peachSearchCurrent.length){event.preventDefault();openPeachSearchResult(peachSearchCurrent[0]);}
+});
+
 function render(){clearChoreVideoLinks();renewBills();renewChecks();applySchedules();syncChoreRotations();document.body.dataset.textsize=s.textsize||'System default';let h='';if(page==='Home'){h=home()}
 if(page==='Money'){h=moneyView()}
 if(page==='Calendar'){h=calendarView()}
