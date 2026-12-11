@@ -1131,13 +1131,14 @@ function billSetAside(bill,remaining){
   const paymentsPerYear=billPeriodsPerYear[bill.repeat];
   const summary='<details '+(paymentsPerYear?'open':'')+'><summary>Set-aside amounts</summary>';
   if(!paymentsPerYear)return summary+'<p>One-time bill · '+money(remaining)+' remaining</p></details>';
-  const annualCents=Math.round(bill.amount*100)*paymentsPerYear;
+  const fixed=fixedPayoffBill(bill);
+  const annualCents=fixedPayoffPaymentCents(bill)*paymentsPerYear;
   const perPeriod=periods=>money(Math.ceil(annualCents/periods)/100);
   return summary+'<div class="billthree">'+
     tile('Monthly',perPeriod(12))+
     tile('Weekly',perPeriod(52))+
     tile('Every two weeks',perPeriod(26))+
-    '</div><p class="muted">Based on the full recurring bill amount.</p></details>';
+    '</div><p class="muted">'+(fixed?'Based on the regular planned payment, not the total owed.':'Based on the full recurring bill amount.')+'</p></details>';
 }
 const billPayProviders=[
   ['Georgia Power','https://www.georgiapower.com/residential/billing-payment-options.html'],
@@ -2476,7 +2477,7 @@ function debtOverview(){
     const l=b.loan, payoff=payoffRemaining(b);
     const bal=Number.isFinite(l?.principal)?l.principal:payoff;
     const freq=isCard(b)?12:({Weekly:52,'Every two weeks':26,'Twice monthly':24,Monthly:12,Quarterly:4,Yearly:1})[b.repeat];
-    const monthly=freq?b.amount*freq/12:null,rate=l&&freq?l.apr/100/freq:NaN;
+    const monthly=freq?fixedPayoffPaymentCents(b)*freq/1200:null,rate=l&&freq?l.apr/100/freq:NaN;
     const base=l?loanPeriods(bal,rate,l.pi):null,extra=l?loanPeriods(bal,rate,l.pi+(l.extra||0)):null;
     return {b,index,l,bal,monthly,base,extra,freq};
   }).sort((a,b)=>(a.bal??Infinity)-(b.bal??Infinity));
