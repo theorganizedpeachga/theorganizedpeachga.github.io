@@ -6216,18 +6216,20 @@ function boughtMealIngredients(range){
 }
 function cookingSuggestions(range){
   const bought=boughtMealIngredients(range);
-  const rows=mealRecipeList().flatMap((recipe,index)=>{
+  return {bought,rows:rankRecipesByIngredients(bought)};
+}
+function rankRecipesByIngredients(available){
+  return mealRecipeList().flatMap((recipe,index)=>{
     const seen=new Set(), matched=[],missing=[];
     for(const line of recipeParts(recipe.ingredients)){
       if(/\boptional\b/i.test(line))continue;
       const key=ingredientMatchKey(line);
       if(!key||seen.has(key))continue;
       seen.add(key);
-      (bought.has(key)?matched:missing).push(line);
+      (available.has(key)?matched:missing).push(line);
     }
     return seen.size?[{recipe,index,matched,missing,ratio:matched.length/seen.size}]:[];
   }).sort((a,b)=>b.ratio-a.ratio||a.missing.length-b.missing.length||a.recipe.name.localeCompare(b.recipe.name));
-  return {bought,rows};
 }
 function cookingSuggestionsView(range){
   const {bought,rows}=cookingSuggestions(range);
@@ -6245,6 +6247,44 @@ function cookingSuggestionsView(range){
       !recipeMatches.length?'<p>No saved recipes match the items checked off this week yet.</p>':cards)+
     '<button type="button" data-meal-open-groceries data-page="Lists">Review this week’s groceries</button></details>';
 }
+let cartIngredientDraft='',cartSuggestionSubmitted=false;
+function cartIngredientKeys(raw){
+  return new Set(recipeParts(String(raw||'').slice(0,4000)).slice(0,100).map(ingredientMatchKey).filter(Boolean));
+}
+function cartSuggestionsResult(raw){
+  const keys=cartIngredientKeys(raw);
+  if(!keys.size)return '<p>Paste at least one grocery item name.</p>';
+  const ranked=rankRecipesByIngredients(keys);
+  if(!ranked.length)return '<p>Save a recipe with ingredients first.</p>';
+  const matches=ranked.filter(row=>row.matched.length>0);
+  if(!matches.length)return '<p>No saved recipes match these cart items yet.</p>';
+  return matches.slice(0,6).map(({recipe,index,matched,missing})=>
+    '<article class="item"><strong>'+esc(recipe.name)+'</strong><p>'+esc(matched.length+' of '+(matched.length+missing.length)+' ingredients match your cart')+'</p>'+
+    (missing.length?'<p class="meal-lines"><strong>Still check for:</strong> '+esc(missing.join(' • '))+'</p>':'<p>All listed ingredients match. Check quantities before ordering.</p>')+
+    '<button type="button" data-plan-recipe="'+index+'">Plan this recipe</button></article>').join('');
+}
+function cartSuggestionsView(){
+  return '<details class="item" '+(cartIngredientDraft||cartSuggestionSubmitted?'open':'')+'><summary>Meal ideas from my cart</summary>'+
+    '<p>Paste item names only, one per line. This works before checkout and does not connect to the store or mark anything bought. The pasted list is not saved.</p>'+
+    '<label for="peach-cart-ingredients">Items in your cart</label>'+
+    '<textarea id="peach-cart-ingredients" rows="4" maxlength="4000" placeholder="Tortillas&#10;Eggs&#10;Cheddar">'+esc(cartIngredientDraft)+'</textarea>'+
+    '<button type="button" data-cart-suggest>Find meal ideas</button> <button type="button" data-cart-clear>Clear list</button>'+
+    '<div id="peach-cart-suggestions" tabindex="-1" aria-live="polite">'+(cartSuggestionSubmitted?cartSuggestionsResult(cartIngredientDraft):'')+'</div></details>';
+}
+document.addEventListener('input',event=>{
+  if(event.target.id==='peach-cart-ingredients')cartIngredientDraft=event.target.value.slice(0,4000);
+});
+document.addEventListener('click',event=>{
+  const action=event.target.closest('[data-cart-suggest],[data-cart-clear]');
+  if(!action)return;
+  const field=$('peach-cart-ingredients'),result=$('peach-cart-suggestions');
+  if(!field||!result)return;
+  if(action.hasAttribute('data-cart-clear')){
+    field.value=cartIngredientDraft='';cartSuggestionSubmitted=false;result.textContent='';field.focus();return;
+  }
+  cartIngredientDraft=field.value.slice(0,4000);cartSuggestionSubmitted=true;
+  result.innerHTML=cartSuggestionsResult(cartIngredientDraft);result.focus();
+});
 function mealPlanView(){
   const date=mealViewDate||today(), range=choreWeek(date);
   const meals=indexedPlannerItems(s.meals).sort((a,b)=>(a.item.date||'9999').localeCompare(b.item.date||'9999')||
@@ -6252,7 +6292,7 @@ function mealPlanView(){
   const other=meals.filter(({item})=>!item.date||item.date<range.from||item.date>range.to);
   return '<h2>Meal planner</h2><p>Choose the night and the cook. Assigned meals can appear in Chores automatically.</p>'+
     '<label>Meal plan week <input id="meal-week-date" type="date" value="'+esc(date)+'"></label>'+
-    '<details class="item" id="plan-meal-form"><summary>＋ Plan a meal</summary>'+form('meal-plan',mealFields(),'Save meal')+'</details>'+savedMealRecipeView()+cookingSuggestionsView(range)+
+    '<details class="item" id="plan-meal-form"><summary>＋ Plan a meal</summary>'+form('meal-plan',mealFields(),'Save meal')+'</details>'+savedMealRecipeView()+cartSuggestionsView()+cookingSuggestionsView(range)+
     '<button type="button" data-meal-open-groceries data-page="Lists">Open grocery &amp; shopping list</button>'+mealShopLinks()+
     '<section class="meal-week" aria-label="Meals this week">'+dateRangeDays(range).map(day=>{
       const rows=meals.filter(({item})=>item.date===day);
