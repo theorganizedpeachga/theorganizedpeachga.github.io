@@ -102,7 +102,7 @@
 .chore-room-items{display:grid;gap:.45rem}.chore-room-items>article{margin:0;padding:.65rem;background:#fffffff0;border-radius:9px;overflow-wrap:anywhere}
 .chore-room-items>article>label,.chore-room-items .meal-cook-row>label{display:flex;gap:.55rem;align-items:flex-start}.chore-room-items input[type="checkbox"]{flex:none;margin-top:.22rem}
 .chore-photo-tools>summary{padding:.5rem 0;font-weight:675;color:#63384f}
-</style><style>.event-memories{margin:.65rem 0;padding:.65rem;background:#fffafb;border:1px solid #dbc3d2;border-radius:12px}.event-memories>summary{font-weight:700;color:#58374b}.event-memory-items{display:grid;gap:.5rem;margin:.6rem 0}.event-memory-items>div{border-radius:9px;background:white;padding:.55rem;overflow-wrap:anywhere}.event-memory-file{display:block;max-width:100%;max-height:360px;object-fit:contain;border-radius:8px;margin:.5rem 0}.event-memories button{min-height:42px}.event-memory-actions{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}</style><style>.vehicle-heading{display:flex;gap:.7rem;align-items:center}.vehicle-thumb{width:65px;height:65px;border-radius:12px;object-fit:cover;background:#f7ddea}.vehicle-thumb[hidden]{display:none}.vehicle-document{display:block;max-width:100%;max-height:380px;object-fit:contain;border-radius:9px}</style><script>
+</style><style>.event-memories{margin:.65rem 0;padding:.65rem;background:#fffafb;border:1px solid #dbc3d2;border-radius:12px}.event-memories>summary{font-weight:700;color:#58374b}.event-memory-items{display:grid;gap:.5rem;margin:.6rem 0}.event-memory-items>div{border-radius:9px;background:white;padding:.55rem;overflow-wrap:anywhere}.event-memory-file{display:block;max-width:100%;max-height:360px;object-fit:contain;border-radius:8px;margin:.5rem 0}.event-memories button{min-height:42px}.event-memory-actions{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}</style><style>.vehicle-heading{display:flex;gap:.7rem;align-items:center}.vehicle-thumb{width:65px;height:65px;border-radius:12px;object-fit:cover;background:#f7ddea}.vehicle-thumb[hidden]{display:none}.vehicle-document{display:block;max-width:100%;max-height:380px;object-fit:contain;border-radius:9px}</style><style>.chore-people-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.chore-people-picker button{min-height:52px;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;background:#fff}.chore-people-picker button[aria-pressed=true]{background:#f6d4e4;box-shadow:inset 0 0 0 2px #854562}.chore-people-picker small{display:block;font-weight:500;color:#514451}#chore-manage-people{margin-top:10px}.chore-manage-list{list-style:none;padding:0;margin:0}.chore-manage-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:.45rem 0}.chore-manage-list span{overflow-wrap:anywhere}.chore-people-picker button:focus-visible{outline:3px solid #854562;outline-offset:2px}</style><script>
 const initial={income:3000,bills:[{name:'Electricity',amount:334,date:'2026-12-11',plan:200,payments:[]},{name:'Water',amount:160,date:'2026-12-15',plan:160,payments:[]}],events:[],chores:[],meals:[],lists:[],care:[],goals:[]};let s;try{s=JSON.parse(localStorage.getItem('peach-web-test'))||structuredClone(initial)}catch{s=structuredClone(initial)}let editing=false,selected=null,drag=null;let page='Home',warning='';const $=x=>document.getElementById(x),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),money=x=>Number(x).toLocaleString('en-US',{style:'currency',currency:'USD'}),paid=b=>b.payments.reduce((a,p)=>a+p.amount,0),total=()=>activePlannerItems(s.bills).reduce((a,b)=>a+b.amount,0),payments=()=>activePlannerItems(s.bills).reduce((a,b)=>a+paid(b),0),tile=(n,v)=>'<div class="tile">'+esc(n)+'<strong>'+esc(v)+'</strong></div>',field=(n,p,t='text')=>'<label>'+p+'<br><input required name="'+n+'" type="'+t+'" '+(t==='number'?'min="0" step=".01"':'')+'></label>',form=(a,f,l)=>'<form data-action="'+a+'">'+f+'<button>'+l+'</button></form>';function save(){try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{warning='Storage unavailable. Changes may be lost.'}render()}
 const plannerCollections={bills:'Bill',events:'Calendar entry',care:'Care item',lists:'List item',chores:'Chore',meals:'Meal'};
 const activePlannerItems=items=>items.filter(item=>!item.removed&&!item.rotationSuperseded&&!item.statementSuperseded);
@@ -6013,6 +6013,50 @@ function choreChartTask({item,index,kind}){
     choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+form('chore-chart:'+index,choreFields(item),'Save chore')+
     plannerRemoveButton('chores',index)+'</details></article>';
 }
+
+
+let choreChartPerson=null,chorePeopleManageOpen=false;
+function choreHiddenPeople(){
+  return Array.isArray(s.choreHiddenPeople)?s.choreHiddenPeople:[];
+}
+function chorePeoplePicker(groups,selected){
+  const hidden=choreHiddenPeople();
+  const names=[...groups].filter(([key])=>key);
+  const entries=[[null,'Everyone',[...groups.values()].flatMap(group=>group.rows)],
+    ...[...groups].filter(([key])=>!hidden.includes(key)).map(([key,{person,rows}])=>[key,person||'Unassigned',rows])];
+  return '<section class="item" aria-labelledby="chore-people-heading"><h3 id="chore-people-heading">Family members</h3>'+
+    (entries.length>1?'<div class="chore-people-picker" role="group" aria-label="Show chores for">'+entries.map(([key,label,rows])=>{
+      const left=choreChartCounts(rows).left;
+      return '<button type="button" data-chore-person-filter="'+esc(key===null?'everyone':'person:'+key)+'" aria-pressed="'+(selected===key)+'" aria-controls="peach-filtered-chores">'+
+        '<span>'+esc(label)+'</span><small>'+left+' left</small></button>';
+    }).join('')+'</div>':names.length?'<p class="muted">No names are showing. Use Manage people to bring them back.</p>':'<p class="muted">Add a family member to start their chore list.</p>')+
+    '<details id="chore-manage-people" '+(chorePeopleManageOpen?'open':'')+'><summary>Manage people</summary>'+
+    form('room-chore-member','<label>Name<input name="name" maxlength="100" required></label>','Add person')+
+    (names.length?'<p class="muted">Hide a name from the shortcuts above. Their chores and history stay in Everyone.</p><ul class="chore-manage-list">'+
+    names.map(([key,{person}])=>'<li><span>'+esc(person)+'</span><button type="button" data-chore-person-visibility="'+esc(key)+'" aria-label="'+esc((hidden.includes(key)?'Show ':'Hide ')+person)+'">'+(hidden.includes(key)?'Show':'Hide')+'</button></li>').join('')+'</ul>':'')+
+    '</details></section>';
+}
+document.addEventListener('click',event=>{
+  const control=event.target.closest('[data-chore-person-visibility]');
+  if(control){
+    const key=control.dataset.chorePersonVisibility;
+    const hidden=choreHiddenPeople(),next=hidden.includes(key)?hidden.filter(x=>x!==key):[...hidden,key];
+    const pending={...s,choreHiddenPeople:next};
+    try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}
+    catch{return alert('The list couldn’t be saved. No names changed.');}
+    s=pending;
+    if(next.includes(choreChartPerson))choreChartPerson=null;
+    chorePeopleManageOpen=true;render();
+    [...document.querySelectorAll('[data-chore-person-visibility]')].find(b=>b.dataset.chorePersonVisibility===key)?.focus({preventScroll:true});
+    return;
+  }
+  const button=event.target.closest('[data-chore-person-filter]');
+  if(!button)return;
+  const option=button.dataset.chorePersonFilter;
+  choreChartPerson=option==='everyone'?null:option.slice(7);
+  render();
+  [...document.querySelectorAll('[data-chore-person-filter]')].find(b=>b.dataset.chorePersonFilter===option)?.focus({preventScroll:true});
+});
 function choreChart(){
   const groups=new Map();
   const date=chorePickerDate||today();
@@ -6032,14 +6076,18 @@ function choreChart(){
   const fallback=['#a74973','#277970','#5a56a1','#9b5420','#4d7937','#32698f','#995153'];
   const known=new Set(householdMembers().map(householdNameKey));
   let custom=0;
-  const counts=choreChartCounts([...groups.values()].flatMap(g=>g.rows));
-  const progress='<section class="chore-progress-panel" aria-labelledby="family-chore-progress"><h4 id="family-chore-progress">Family progress</h4>'+
-    '<p><strong>'+choreCountText(counts)+'</strong></p>'+choreProgressMeter(counts,'Family chores completed')+
+  const selected=groups.has(choreChartPerson)&&!choreHiddenPeople().includes(choreChartPerson)?choreChartPerson:null;
+  const shown=selected===null?[...groups.values()]:[groups.get(selected)];
+  const selectedName=selected===null?'':shown[0].person;
+  const counts=choreChartCounts(shown.flatMap(g=>g.rows));
+  const progressTitle=selected===null?'Family progress':selectedName?selectedName+' · chore progress':'Unassigned chores';
+  const progress='<section class="chore-progress-panel" aria-labelledby="family-chore-progress"><h4 id="family-chore-progress">'+esc(progressTitle)+'</h4>'+
+    '<p><strong>'+choreCountText(counts)+'</strong></p>'+choreProgressMeter(counts,progressTitle+' · chores completed')+
     (present?'<p class="muted">Includes unfinished chores from earlier dates.</p>':'')+'</section>';
-  return '<h2 id="family-chore-lists">Family chore chart</h2><p><a href="#room-chore-heading">Pick or assign room chores</a> · <a href="#chore-rotations">Manage repeating chores</a></p>'+choreChartControls(date,range)+progress+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
-    form('chore-chart',choreFields({date}),'Save chore')+'</details>'+
+  return '<h2 id="family-chore-lists">Family chore chart</h2>'+chorePeoplePicker(groups,selected)+'<p><a href="#room-chore-heading">Pick or assign room chores</a> · <a href="#chore-rotations">Manage repeating chores</a></p>'+choreChartControls(date,range)+'<section id="peach-filtered-chores" aria-label="'+esc(selectedName?selectedName+'’s chores':selected===null?'Everyone’s chores':'Unassigned chores')+'">'+progress+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
+    form('chore-chart',choreFields({date,person:selectedName}),'Save chore')+'</details>'+
     (groups.size?'':'<p>No chores scheduled in this view.</p>')+
-    [...groups.values()].map(({person,rows})=>{
+    shown.map(({person,rows})=>{
       const profile=familyProfile(person),key=householdNameKey(person);
       const color=!person?'#776a71':known.has(key)||Object.hasOwn(s.familyProfiles||{},key)?profile.color:fallback[custom++%fallback.length];
       const personCounts=choreChartCounts(rows);
@@ -6055,7 +6103,7 @@ function choreChart(){
               .map(choreChartTask).join('')+'</div></section>';
         }).join('')+'</div></section>';
     }).join('')+
-    choreGoalsView(true)+choreActivityView(true)+choreRotationView()+roomChoreChecklist()+choreRoomCustomizer();
+    '</section>'+choreGoalsView(true)+choreActivityView(true)+choreRotationView()+roomChoreChecklist()+choreRoomCustomizer();
 }
 const mealSlots=['Breakfast','Lunch','Dinner','Snack'];
 let mealViewDate='';
