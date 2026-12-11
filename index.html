@@ -55,6 +55,7 @@
 .room-checklist-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .5rem;align-items:start;margin:.2rem 0}.room-pick-schedule{display:contents}.room-pick-schedule>select{width:auto;min-width:5.6rem;min-height:44px;max-width:100%}.room-pick-schedule>details{grid-column:1/-1;margin:0 0 .3rem}.room-pick-days{display:flex;gap:.35rem;flex-wrap:wrap}.room-pick-days label{min-height:44px;display:inline-flex;align-items:center;gap:.2rem}
 .room-time-tiles{display:flex;gap:.18rem;justify-content:flex-end;flex-wrap:nowrap}.room-time-tiles label{position:relative;display:inline-flex!important;min-width:2.6rem;min-height:44px;white-space:nowrap;margin:0!important}.room-time-tiles input[type=radio]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}.room-time-tiles span{display:flex;align-items:center;justify-content:center;padding:0 .38rem;min-height:44px;border-radius:.55rem;border:1px solid #bc99ae;font-size:.83rem;font-weight:700;pointer-events:none}.room-time-tiles input:checked+span{background:#f3d6e4;border-color:#925a7b;color:#3a2031}.room-time-tiles input:focus-visible+span{outline:2px solid currentColor;outline-offset:2px}
 .room-checklist-week{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.45rem;align-items:center;text-align:center}.room-checklist-week button{min-height:44px;min-width:44px;font-size:1.28rem}.room-checklist-week strong{font-size:1.04rem}.room-checklist-panel>details input{max-width:100%}
+.room-time-tiles input[type=checkbox]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}.room-exact-times{grid-column:1/-1;display:flex;gap:.35rem;flex-wrap:wrap;margin-bottom:.35rem}.room-exact-times label{display:grid!important;gap:.2rem}.room-exact-times[hidden],.room-exact-times label[hidden]{display:none!important}
 </style><header><h1>🍑 The Organized Peach</h1>Pretty planning. Simplified living.</header><details class="peach-global-search" id="peach-search"><summary>⌕ Search Peach</summary><label for="peach-search-input">Search by name, person, or date</label><input id="peach-search-input" type="search" placeholder="A bill, appointment, or family member" autocomplete="off" maxlength="100"><div id="peach-search-status" class="muted" role="status">Type to search your saved planner.</div><div id="peach-search-results" class="peach-search-results"></div></details><main id="main"></main><nav id="nav"></nav><style>.billactions{flex-wrap:wrap}.bill-pay-link{display:inline-flex;align-items:center;min-height:44px;padding:9px 12px;border:1px solid #dfbdd0;border-radius:10px;background:#fff6fb;color:#49273a;font-weight:700;text-decoration:none}.bill-pay-link:focus-visible{outline:2px solid #67334d;outline-offset:2px}.bill-pay-host{display:block;overflow-wrap:anywhere;margin-top:6px}.bill-pay-fields{margin:10px 0;padding:10px 12px;border:1px solid #eedbe4;border-radius:12px}.bill-pay-fields legend{font-weight:700}.bill-pay-fields small{display:block;margin:6px 0}</style><style>.meal-week{display:grid;gap:10px;margin:14px 0}.meal-day{border:1px solid #eadbd4;border-radius:14px;padding:10px 12px;background:#fffdfb;min-width:0}.meal-day h3{margin:0 0 5px;font-size:1rem;color:#603d4e}.meal-card{margin:7px 0}.meal-card p,.meal-recipe p{margin:6px 0}.meal-lines{white-space:pre-wrap;overflow-wrap:anywhere}.meal-recipe{margin:7px 0}.meal-recipe summary{font-weight:650}.meal-recipe ol,.meal-recipe ul{margin:6px 0;padding-inline-start:23px}.meal-recipe li{margin:3px 0;overflow-wrap:anywhere}.meal-cook-row{padding:9px 0;border-top:1px solid #eadbd4}.meal-shop-links{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.meal-shop-links a{display:inline-flex;align-items:center;min-height:44px;padding:7px 12px;border-radius:10px;border:1px solid #dfbdd0;background:#fff6fb;color:#49273a;text-decoration:none;font-weight:650}.meal-shop-links a:focus-visible{outline:2px solid #67334d;outline-offset:2px}</style><style>
 .calcell.has-availability{position:relative;isolation:isolate;padding-bottom:.72rem}
 .calcell .cal-availability-bg{position:absolute;inset:0;display:flex;overflow:hidden;border-radius:inherit;z-index:-1;pointer-events:none}
@@ -5409,18 +5410,19 @@ function materializeChoreRotations(dates){
   if(!rules.length)return false;
   const template=new Map(roomChoreChoices(true).map(choice=>[choice.id,choice]));
   const instances=new Set(s.chores.filter(item=>item.rotationId).map(item=>item.rotationId+'|'+item.rotationDate));
-  const booked=new Set(activePlannerItems(s.chores).filter(item=>item.roomChoreId).map(item=>item.roomChoreId+'|'+item.date));
+  const booked=new Set(activePlannerItems(s.chores).filter(item=>item.roomChoreId).map(item=>item.roomChoreId+'|'+item.date+'|'+(item.pairedSlot||'')));
   let changed=false;
   for(const rule of rules){
     const choice=rule.custom||template.get(rule.choice);
     if(!choice||!rule.people.length)continue;
     for(const date of dates){
-      const index=rotationOccurrence(rule,date),key=rule.id+'|'+date,slot=choice.id+'|'+date;
-      if(index===null||instances.has(key)||rule.skipDates?.includes(date)||(choice.id&&booked.has(slot)))continue;
+      const base=choice.id+'|'+date+'|',paired=rule.pairedSlot||choice.pairedSlot||'',slot=base+paired;
+      const index=rotationOccurrence(rule,date),key=rule.id+'|'+date;
+      if(index===null||instances.has(key)||rule.skipDates?.includes(date)||(choice.id&&(booked.has(slot)||booked.has(base)||(!paired&&(booked.has(base+'AM')||booked.has(base+'PM'))))))continue;
       const turn=rule.turnPeriod==='week'?Math.floor((Date.parse(choreWeek(date).from)-Date.parse(choreWeek(rule.start).from))/604800000):index;
       const nextPerson=rule.people[turn%rule.people.length];
       s.chores.push({name:choice.name,room:choice.room,roomChoreId:choice.id,person:choreHiddenPeople().includes(householdNameKey(nextPerson||''))?'':nextPerson,
-        date,time:choice.time||'',choreWindow:rule.choreWindow||choice.choreWindow||'',accent:choice.accent,emoji:choice.emoji,done:false,rotationId:rule.id,rotationDate:date,repeatFrequency:rule.frequency,repeatDays:rule.repeatDays,rewardCents:rule.rewardCents??choice.rewardCents??0,
+        date,time:rule.time||choice.time||'',choreWindow:rule.choreWindow||choice.choreWindow||'',pairedSlot:paired,accent:choice.accent,emoji:choice.emoji,done:false,rotationId:rule.id,rotationDate:date,repeatFrequency:rule.frequency,repeatDays:rule.repeatDays,rewardCents:rule.rewardCents??choice.rewardCents??0,
         estimateMinutes:rule.estimateMinutes??choice.estimateMinutes??null,estimateFromTemplate:rule.estimateMinutes==null,
         rewardText:rule.rewardText||choice.rewardText||'',rewardFromTemplate:!rule.rewardText});
       instances.add(key);
@@ -5627,9 +5629,10 @@ document.addEventListener('click',event=>{
   document.querySelector('[data-room-week="'+step+'"]')?.focus({preventScroll:true});
 });
 function roomPickScheduleFields(choice,pref){
-  const id=esc(choice.id),name=esc(choice.name),window=pref?.window||'',days=pref?.days||[],next=esc(pref?.next||'');
+  const id=esc(choice.id),name=esc(choice.name),slots=pref?.slots||(pref?.window?[pref.window]:[]),times=pref?.times||{},days=pref?.days||[],next=esc(pref?.next||'');
   return '<div class="room-pick-schedule"><div role="group" class="room-time-tiles" aria-label="Time of day for '+name+'">'+
-    [['AM','AM'],['PM','PM'],['','Anytime']].map(([key,label])=>'<label><input type="radio" aria-label="'+label+' for '+name+'" form="peach-room-assignment" data-room-schedule="'+id+'" name="roomWindow:'+id+'" value="'+key+'" '+(window===key?'checked':'')+'><span>'+label+'</span></label>').join('')+'</div>'+
+    ['AM','PM','Anytime'].map(key=>'<label><input type="checkbox" data-pick-slot="'+key+'" aria-label="'+key+' for '+name+'" form="peach-room-assignment" data-room-schedule="'+id+'" name="roomSlot:'+id+':'+key+'" '+((key==='Anytime'?!slots.length:slots.includes(key))?'checked':'')+'><span>'+key+'</span></label>').join('')+'</div>'+
+    '<div class="room-exact-times" '+(!slots.length?'hidden':'')+'>'+['AM','PM'].map(key=>'<label data-pick-exact="'+key+'" '+(!slots.includes(key)?'hidden':'')+'>'+key+' exact time (optional)<input type="time" max="22:00" form="peach-room-assignment" data-room-schedule="'+id+'" name="roomExact:'+id+':'+key+'" value="'+esc(times[key]||'')+'" '+(!slots.includes(key)?'disabled':'')+'></label>').join('')+'</div>'+
     '<details '+(days.length?'open':'')+'><summary>Days'+(days.length?' ('+days.length+')':'')+'</summary><small>Repeat on these days each week. Leave blank to use the date and repeat setting below.</small>'+
     '<div class="room-pick-days">'+choreDayNames.map(([day,label])=>'<label><input type="checkbox" form="peach-room-assignment" data-room-schedule="'+id+'" aria-label="'+label+' for '+name+'" name="roomDay:'+id+':'+day+'" '+(days.includes(day)?'checked':'')+'> '+label.slice(0,3)+'</label>').join('')+'</div>'+
     '<label class="room-turn-next">Rotate weekly (optional)<textarea rows="2" maxlength="800" form="peach-room-assignment" data-room-schedule="'+id+'" name="roomNext:'+id+'" placeholder="Next people, one per line">'+next+'</textarea></label><small>Starts with the person selected above, then changes person each week.</small></details></div>';
@@ -5640,17 +5643,29 @@ function roomAssignmentSpec(fields,id,repeat,picked){
   const frequency=days.length?'Choose days':next?'Weekly':repeat;
   const date=new Date(fields.date+'T12:00:00Z');
   if(days.length)while(!days.includes(date.getUTCDay()))date.setUTCDate(date.getUTCDate()+1);
-  const value=fields['roomWindow:'+id];
-  return {date:date.toISOString().slice(0,10),days,frequency,next,window:['AM','PM'].includes(value)?value:''};
+  const old=fields['roomWindow:'+id];
+  const selected=['AM','PM'].filter(key=>fields['roomSlot:'+id+':'+key]==='on'||old===key);
+  const slots=selected.length?selected:[''];
+  const times=Object.fromEntries(selected.map(key=>[key,String(fields['roomExact:'+id+':'+key]||'')]));
+  return {date:date.toISOString().slice(0,10),days,frequency,next,slots,times};
 }
 document.addEventListener('change',event=>{
   const field=event.target,id=field.dataset?.roomSchedule,formEl=field.form;
   if(!id||!formEl)return;
+  if(field.dataset.pickSlot){
+    const box=field.closest('.room-pick-schedule'),am=box.querySelector('[data-pick-slot="AM"]'),pm=box.querySelector('[data-pick-slot="PM"]'),any=box.querySelector('[data-pick-slot="Anytime"]');
+    if(field===any&&any.checked){am.checked=false;pm.checked=false;}
+    any.checked=!am.checked&&!pm.checked;
+    box.querySelector('.room-exact-times').hidden=any.checked;
+    for(const part of [am,pm]){
+      const label=box.querySelector('[data-pick-exact="'+part.dataset.pickSlot+'"]');label.hidden=!part.checked;label.querySelector('input').disabled=!part.checked;
+    }
+  }
   const {person,date}=formEl.elements;
   if(!person.value||!date.value)return;
   const draft=roomPickDraft(person.value,date.value),f=Object.fromEntries(new FormData(formEl));
   const entry=roomAssignmentSpec({...f,date:date.value},id,'',false);
-  rememberRoomPick(person.value,date.value,draft.checked,draft.first,{...draft.schedule,[id]:{window:entry.window,days:entry.days,next:entry.next}});
+  rememberRoomPick(person.value,date.value,draft.checked,draft.first,{...draft.schedule,[id]:{slots:entry.slots.filter(Boolean),times:entry.times,days:entry.days,next:entry.next}});
   try{localStorage.setItem('peach-web-test',JSON.stringify(s));}catch{warning='Storage unavailable. Changes may be lost.';}
 });
 
@@ -5736,6 +5751,8 @@ function assignRoomChores(fields,selected,picked=false){
   const person=assignmentPersonChoices().find(name=>householdNameKey(name)===householdNameKey(enteredName))||enteredName;
   const active=new Map(householdMembers().filter(n=>!choreHiddenPeople().includes(householdNameKey(n))).map(n=>[householdNameKey(n),n]));
   for(const spec of schedules.values()){
+    if(Object.values(spec.times).some(t=>t&&(!/^(?:[01]\d|2[0-2]):[0-5]\d$/.test(t)||t>'22:00')))return alert('Choose exact times no later than 10 PM.');
+    if(spec.times.AM&&spec.times.AM>='12:00'||spec.times.PM&&spec.times.PM<'12:00')return alert('Choose a morning time for AM and an afternoon or evening time for PM.');
     const next=spec.next?spec.next.split(/\r?\n/).map(n=>n.trim()).filter(Boolean).map(n=>active.get(householdNameKey(n))):[];
     spec.people=[person,...next];
     if(next.length>9||next.some(n=>!n)||new Set(spec.people).size!==spec.people.length)return alert('For weekly rotation, enter different names already in Family members, one per line. Don’t repeat the person selected above.');
@@ -5744,17 +5761,20 @@ function assignRoomChores(fields,selected,picked=false){
   if(away.length&&!confirm(person+' is marked unavailable on '+away.map(pretty).join(', ')+'. Assign anyway?'))return false;
   if(!householdMembers().includes(person))s.familyMembers=[...householdMembers(),person];
   for(const choice of choices){
-    const spec=schedules.get(choice.id);let rule;
+    const spec=schedules.get(choice.id);
+    for(const window of spec.slots){
+    const time=spec.times[window]||'',pairedSlot=spec.slots.length>1?window:'';let rule;
     if(spec.frequency){
       s.choreRotations??=[];
-      rule={id:crypto.randomUUID(),choice:choice.id,start:spec.date,frequency:spec.frequency,repeatDays:spec.days,choreWindow:spec.window,turnPeriod:spec.people.length>1?'week':'occurrence',people:spec.people,estimateMinutes:null,rewardText:''};
+      rule={id:crypto.randomUUID(),choice:choice.id,start:spec.date,frequency:spec.frequency,repeatDays:spec.days,choreWindow:window,pairedSlot,time,turnPeriod:spec.people.length>1?'week':'occurrence',people:spec.people,estimateMinutes:null,rewardText:''};
       s.choreRotations.push(rule);
     }
-    const item={name:choice.name,room:choice.room,roomChoreId:choice.id,person,date:spec.date,time:'',choreWindow:spec.window,done:false,
+    const item={name:choice.name,room:choice.room,roomChoreId:choice.id,person,date:spec.date,time,choreWindow:window,pairedSlot,done:false,
       ...(rule?{rotationId:rule.id,rotationDate:spec.date,repeatFrequency:spec.frequency,repeatDays:spec.days}:{}),pickedFirst:picked,rewardCents:choice.rewardCents||0,estimateMinutes:choice.estimateMinutes??null,estimateFromTemplate:true,
       rewardText:choice.rewardText||'',rewardFromTemplate:true};
     s.chores.push(item);
     recordChoreActivity(item,'assigned');
+    }
   }
   if(picked){
     const draft=roomPickDraft(person,fields.date);
@@ -6179,8 +6199,8 @@ function saveEditedChoreSchedule(index,fields){
     chorePickerDate=item.done?item.date:start;
     save();return;
   }
-  const {name,room,time,choreWindow,accent,emoji,rewardCents,estimateMinutes,rewardText,roomChoreId}=item;
-  const id=crypto.randomUUID(),rule={id,scheduleRoot:root,start,frequency:mode,repeatDays:days,skipDates,people,turnPeriod:fields.rotationPeriod==='week'?'week':'occurrence',custom:{id:roomChoreId,name,room,time,choreWindow,accent,emoji},rewardCents,estimateMinutes,rewardText};
+  const {name,room,time,choreWindow,accent,emoji,rewardCents,estimateMinutes,rewardText,roomChoreId,pairedSlot}=item;
+  const id=crypto.randomUUID(),rule={id,scheduleRoot:root,start,frequency:mode,repeatDays:days,skipDates,people,turnPeriod:fields.rotationPeriod==='week'?'week':'occurrence',custom:{id:roomChoreId,name,room,time,choreWindow,accent,emoji,pairedSlot},rewardCents,estimateMinutes,rewardText};
   (s.choreRotations??=[]).push(rule);
   if(!item.done&&item.date>=split){
     if(skipDates.includes(start))item.rotationSuperseded=true;
@@ -6196,7 +6216,7 @@ function saveEditedChoreSchedule(index,fields){
 function choreChartTask({item,index,kind,former}){
   if(kind==='meal')return cookingChoreCard(item,index,true);
   const frequency=item.repeatFrequency||(item.rotationId?(s.choreRotations||[]).find(r=>r.id===item.rotationId)?.frequency:'');
-  const detail=esc([pretty(item.date),item.choreWindow,frequency==='Choose days'?choreDayNames.filter(([day])=>item.repeatDays?.includes(day)).map(([,name])=>name.slice(0,3)).join(', '):frequency?frequency+' repeat':'',choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
+  const detail=esc([pretty(item.date),item.choreWindow,item.time?routeClock(routeClockMinutes(item.time)):'',frequency==='Choose days'?choreDayNames.filter(([day])=>item.repeatDays?.includes(day)).map(([,name])=>name.slice(0,3)).join(', '):frequency?frequency+' repeat':'',choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
   return '<article class="planner-tinted"'+plannerAccent(item)+'><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
     '> <span><strong>'+plannerItemLabel(item)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+(former&&item.person?' <small>· Completed by '+esc(item.person)+'</small>':'')+(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':'')+'</span></label>'+
     choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+choreScheduleEditor(item,index)+form('chore-chart:'+index,choreFields(item,true),'Save chore')+
@@ -6628,7 +6648,7 @@ function saveHouseholdEntry(action,index,fields){
     }
   }
   if(previous?.roomChoreId&&item.date!==previous.date&&choresInWeek(item.date).some(entry=>
-    entry.index!==Number(index)&&entry.item.roomChoreId===previous.roomChoreId&&(!previous.rotationId||entry.item.date===item.date)))
+    entry.index!==Number(index)&&entry.item.roomChoreId===previous.roomChoreId&&(!previous.rotationId||entry.item.date===item.date)&&(!previous.pairedSlot||entry.item.pairedSlot===previous.pairedSlot)))
     return alert('That room chore already has an assignment for this period.');
   if(key==='chores')item.person=order[0]||saveTaskAssignee(fields);
   const reassigned=key==='chores'&&item.person&&(!previous||previous.person!==item.person);
