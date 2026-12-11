@@ -50,6 +50,7 @@
 .peach-loan-settings label span{display:block}
 .peach-loan-settings label input:not([type=checkbox]),.peach-loan-settings label select,.peach-loan-settings label textarea{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;margin-top:.25rem}
 .chore-simple{display:grid;gap:.65rem;min-width:0}.chore-simple>label{display:grid;gap:.3rem;min-width:0}.chore-simple>label>input,.chore-simple>label>select{width:100%;max-width:100%;min-width:0;box-sizing:border-box}.chore-simple details>.chore-simple{margin-top:.65rem}.chore-photo-actions{display:flex;gap:.6rem;align-items:start;flex-wrap:wrap;margin:.5rem 0}.chore-camera-button{display:inline-flex;align-items:center;min-height:44px;padding:.2rem .65rem;border:1px solid #bb8eaa;border-radius:.6rem;position:relative;cursor:pointer}.chore-camera-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.chore-camera-button:focus-within{outline:2px solid currentColor;outline-offset:2px}
+.chore-weekdays{border:1px solid #c69eb8;border-radius:.65rem;min-width:0}.chore-weekdays>div{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.4rem}.chore-weekdays label{min-height:44px;display:inline-flex;align-items:center;gap:.25rem;padding:0 .35rem}.chore-weekdays[hidden]{display:none}
 </style><header><h1>🍑 The Organized Peach</h1>Pretty planning. Simplified living.</header><details class="peach-global-search" id="peach-search"><summary>⌕ Search Peach</summary><label for="peach-search-input">Search by name, person, or date</label><input id="peach-search-input" type="search" placeholder="A bill, appointment, or family member" autocomplete="off" maxlength="100"><div id="peach-search-status" class="muted" role="status">Type to search your saved planner.</div><div id="peach-search-results" class="peach-search-results"></div></details><main id="main"></main><nav id="nav"></nav><style>.billactions{flex-wrap:wrap}.bill-pay-link{display:inline-flex;align-items:center;min-height:44px;padding:9px 12px;border:1px solid #dfbdd0;border-radius:10px;background:#fff6fb;color:#49273a;font-weight:700;text-decoration:none}.bill-pay-link:focus-visible{outline:2px solid #67334d;outline-offset:2px}.bill-pay-host{display:block;overflow-wrap:anywhere;margin-top:6px}.bill-pay-fields{margin:10px 0;padding:10px 12px;border:1px solid #eedbe4;border-radius:12px}.bill-pay-fields legend{font-weight:700}.bill-pay-fields small{display:block;margin:6px 0}</style><style>.meal-week{display:grid;gap:10px;margin:14px 0}.meal-day{border:1px solid #eadbd4;border-radius:14px;padding:10px 12px;background:#fffdfb;min-width:0}.meal-day h3{margin:0 0 5px;font-size:1rem;color:#603d4e}.meal-card{margin:7px 0}.meal-card p,.meal-recipe p{margin:6px 0}.meal-lines{white-space:pre-wrap;overflow-wrap:anywhere}.meal-recipe{margin:7px 0}.meal-recipe summary{font-weight:650}.meal-recipe ol,.meal-recipe ul{margin:6px 0;padding-inline-start:23px}.meal-recipe li{margin:3px 0;overflow-wrap:anywhere}.meal-cook-row{padding:9px 0;border-top:1px solid #eadbd4}.meal-shop-links{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.meal-shop-links a{display:inline-flex;align-items:center;min-height:44px;padding:7px 12px;border-radius:10px;border:1px solid #dfbdd0;background:#fff6fb;color:#49273a;text-decoration:none;font-weight:650}.meal-shop-links a:focus-visible{outline:2px solid #67334d;outline-offset:2px}</style><style>
 .calcell.has-availability{position:relative;isolation:isolate;padding-bottom:.72rem}
 .calcell .cal-availability-bg{position:absolute;inset:0;display:flex;overflow:hidden;border-radius:inherit;z-index:-1;pointer-events:none}
@@ -5334,13 +5335,23 @@ function choreFields(item={},editing=false){
   const options=(list,selected)=>list.map(value=>'<option'+(value===selected?' selected':'')+'>'+value+'</option>').join('');
   return '<div class="chore-simple">'+room+'<label>Chore<input name="name" maxlength="160" required value="'+esc(item.name||'')+'" placeholder="What needs doing?"></label>'+
     '<label>Time of day<select name="choreWindow">'+options(['Anytime','AM','PM'],item.choreWindow||'Anytime')+'</select></label>'+
-    (editing?'':'<label>Repeat<select name="frequency">'+options(['Just once',...choreFrequencies],'Just once')+'</select></label>')+
+    (editing?'':'<label>Repeat<select name="frequency">'+options(['Just once',...choreFrequencies,'Choose days'],'Just once')+'</select></label><fieldset class="chore-weekdays" hidden><legend>Repeat on</legend><button type="button" data-chore-weekdays>Weekdays</button><div>'+choreDayNames.map(([id,label])=>'<label><input type="checkbox" name="repeatDay'+id+'" aria-label="'+label+'"> '+label.slice(0,3)+'</label>').join('')+'</div></fieldset>')+
     assignmentPersonField(item.person||'','Assign to',false,'',true)+
     '<details><summary>More options</summary><div class="chore-simple"><label>Due date<input name="date" type="date" required value="'+esc(item.date||today())+'"></label>'+
     '<label>Exact time (optional)<input type="time" name="time" value="'+esc(item.time||'')+'"></label>'+
     '<label>Add a new person<input name="newPerson" maxlength="100" autocomplete="off" placeholder="Type their name"></label>'+
     choreEstimateField(item.estimateMinutes)+choreRewardField(item.rewardCents)+customChoreRewardField(item.rewardText)+plannerStyleFields(item)+'</div></details></div>';
 }
+const choreDayNames=[[1,'Monday'],[2,'Tuesday'],[3,'Wednesday'],[4,'Thursday'],[5,'Friday'],[6,'Saturday'],[0,'Sunday']];
+document.addEventListener('change',event=>{
+  if(event.target.name!=='frequency')return;
+  const box=event.target.closest('.chore-simple')?.querySelector('.chore-weekdays');
+  if(box)box.hidden=event.target.value!=='Choose days';
+});
+document.addEventListener('click',event=>{
+  const box=event.target.closest('[data-chore-weekdays]')?.closest('.chore-weekdays');
+  if(box)for(const input of box.querySelectorAll('input'))input.checked=!['repeatDay0','repeatDay6'].includes(input.name);
+});
 const livingRoomChores=['Dust','Sweep','Mop','Vacuum','Clean baseboards','Clean window sills','Clean door','Clean windows'];
 let chorePickerDate='',chorePickerPerson='',roomPickNotice='',roomAssignRepeat='';
 const kitchenChores=['Wash dishes','Wipe counters','Sweep','Mop','Take out trash'];
@@ -5348,6 +5359,7 @@ const choreFrequencies=['Daily','Weekly','Monthly'];
 function rotationOccurrence(rule,date){
   if(date<rule.start||(rule.end&&date>rule.end))return null;
   const days=(Date.parse(date)-Date.parse(rule.start))/86400000;
+  if(rule.frequency==='Choose days')return rule.repeatDays?.includes(new Date(date+'T12:00:00Z').getUTCDay())?days:null;
   if(rule.frequency==='Daily')return days;
   if(rule.frequency==='Weekly')return days%7===0?days/7:null;
   const first=new Date(rule.start+'T12:00:00'),current=new Date(date+'T12:00:00');
@@ -5395,7 +5407,7 @@ function materializeChoreRotations(dates){
       if(index===null||instances.has(key)||(!rule.custom&&booked.has(slot)))continue;
       const nextPerson=rule.people[index%rule.people.length];
       s.chores.push({name:choice.name,room:choice.room,roomChoreId:choice.id,person:choreHiddenPeople().includes(householdNameKey(nextPerson||''))?'':nextPerson,
-        date,time:choice.time||'',choreWindow:choice.choreWindow||'',accent:choice.accent,emoji:choice.emoji,done:false,rotationId:rule.id,rotationDate:date,repeatFrequency:rule.frequency,rewardCents:rule.rewardCents??choice.rewardCents??0,
+        date,time:choice.time||'',choreWindow:choice.choreWindow||'',accent:choice.accent,emoji:choice.emoji,done:false,rotationId:rule.id,rotationDate:date,repeatFrequency:rule.frequency,repeatDays:rule.repeatDays,rewardCents:rule.rewardCents??choice.rewardCents??0,
         estimateMinutes:rule.estimateMinutes??choice.estimateMinutes??null,estimateFromTemplate:rule.estimateMinutes==null,
         rewardText:rule.rewardText||choice.rewardText||'',rewardFromTemplate:!rule.rewardText});
       instances.add(key);
@@ -5440,7 +5452,7 @@ function choreRotationView(){
       const choice=rule.custom||template.get(rule.choice);
       if(!choice)return '';
       return '<article class="item"><strong>'+esc([choice.room,choice.name].filter(Boolean).join(' · '))+'</strong><p>'+
-        esc(rule.frequency+' · Starts '+pretty(rule.start)+(rule.end?' · Ends '+pretty(rule.end):''))+'</p><p>'+
+        esc((rule.frequency==='Choose days'?choreDayNames.filter(([day])=>rule.repeatDays.includes(day)).map(([,name])=>name.slice(0,3)).join(', '):rule.frequency)+' · Starts '+pretty(rule.start)+(rule.end?' · Ends '+pretty(rule.end):''))+'</p><p>'+
         esc(rule.people.map(name=>name||'Unassigned').join(' → '))+'</p>'+(rule.custom?'<button type="button" data-stop-rotation="'+esc(rule.id)+'">Stop future repeats</button></article>':'<details><summary>Edit rotation</summary>'+
         form('chore-rotation:'+rule.id,choreRotationFields(rule),'Save changes')+
         '<button type="button" data-stop-rotation="'+esc(rule.id)+'">Stop future repeats</button></details></article>');
@@ -6027,7 +6039,7 @@ function choreProgressMeter({done,total},label){
 function choreChartTask({item,index,kind,former}){
   if(kind==='meal')return cookingChoreCard(item,index,true);
   const frequency=item.repeatFrequency||(item.rotationId?(s.choreRotations||[]).find(r=>r.id===item.rotationId)?.frequency:'');
-  const detail=esc([pretty(item.date),item.choreWindow,frequency?frequency+' repeat':'',choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
+  const detail=esc([pretty(item.date),item.choreWindow,frequency==='Choose days'?choreDayNames.filter(([day])=>item.repeatDays?.includes(day)).map(([,name])=>name.slice(0,3)).join(', '):frequency?frequency+' repeat':'',choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
   return '<article class="planner-tinted"'+plannerAccent(item)+'><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
     '> <span><strong>'+plannerItemLabel(item)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+(former&&item.person?' <small>· Completed by '+esc(item.person)+'</small>':'')+(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':'')+'</span></label>'+
     choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+form('chore-chart:'+index,choreFields(item,true),'Save chore')+
@@ -6427,6 +6439,14 @@ function saveHouseholdEntry(action,index,fields){
     if(item.date)groceryViewDate=item.date;
   }
   else Object.assign(item,{date:fields.date,person:fields.person.trim(),time:fields.time||''});
+  const repeatDays=key==='chores'&&!previous&&fields.frequency==='Choose days'?choreDayNames.filter(([day])=>fields['repeatDay'+day]==='on').map(([day])=>day):null;
+  if(repeatDays){
+    if(!repeatDays.length)return alert('Pick at least one day of the week.');
+    const start=new Date(item.date+'T12:00:00Z');
+    while(!repeatDays.includes(start.getUTCDay()))start.setUTCDate(start.getUTCDate()+1);
+    item.date=start.toISOString().slice(0,10);
+    if(item.date!==fields.date)chorePickerDate=item.date;
+  }
   const candidate=String(fields.newPerson||'').trim()||item.person;
   if(key==='chores'&&choreHiddenPeople().includes(householdNameKey(candidate||'')))return alert('Add this person back in Chores → Manage people first.');
   if((key==='chores'||(key==='meals'&&fields.cookingChore==='on'))&&
@@ -6461,11 +6481,11 @@ function saveHouseholdEntry(action,index,fields){
   const saved=previous?Object.assign(previous,item):item;
   if(key==='chores'){
     applyPlannerStyle(saved,fields);
-    if(!previous&&choreFrequencies.includes(fields.frequency)){
+    if(!previous&&(repeatDays||choreFrequencies.includes(fields.frequency))){
       const id=crypto.randomUUID(),team=s.choreRotations??=[];
       const {name,room,time,choreWindow,accent,emoji,rewardCents,estimateMinutes,rewardText}=saved;
-      team.push({id,start:saved.date,frequency:fields.frequency,people:[saved.person],custom:{name,room,time,choreWindow,accent,emoji},rewardCents,estimateMinutes,rewardText});
-      Object.assign(saved,{rotationId:id,rotationDate:saved.date,repeatFrequency:fields.frequency});
+      team.push({id,start:saved.date,frequency:fields.frequency,repeatDays,people:[saved.person],custom:{name,room,time,choreWindow,accent,emoji},rewardCents,estimateMinutes,rewardText});
+      Object.assign(saved,{rotationId:id,rotationDate:saved.date,repeatFrequency:fields.frequency,repeatDays});
     }
   }
   if(!previous)s[key].push(saved);
