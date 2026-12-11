@@ -1258,7 +1258,7 @@ function billAmountTiles(b,i,remaining,editable=true){
     tile(b.reportedPastDue?.cents>0?'Total billed':'Current bill',money(fixedPayoffBill(b)?Math.min(fixedPayoffPaymentCents(b)/100,paid(b)+remaining):b.amount))+
     (editable&&remaining>0&&(!b.date||b.date>=today())?'<button type="button" class="tile" data-edit-past-due="'+i+'" aria-label="Edit past-due amount">Past due ✎<strong>'+money(pastDue)+'</strong></button>':tile('Past due',money(pastDue)))+
     (remaining>0&&editable?'<button type="button" class="tile" data-editplan="'+i+'" aria-label="Edit plan to pay">Plan to pay ✎<strong>'+money(plan)+'</strong>'+(plan>0&&planned.date?'<small>'+esc(pretty(planned.date)+(planned.auto?' · repeats':'') )+'</small>':'')+'</button>':tile('Plan to pay',money(plan)))+
-    tile('Remaining balance',money(remaining))+'</div>';
+    (fixedPayoffBill(b)?'<div class="tile">Total still owed<strong>'+money(payoffRemaining(b))+'</strong><small>'+money(remaining)+' left on this payment</small></div>':tile('Remaining balance',money(remaining)))+'</div>';
 }
 function billDebtCatchUpView(b,i){
   if(!b.loan&&b.payoffAmount==null&&!b.leaseSnapshot)return '';
