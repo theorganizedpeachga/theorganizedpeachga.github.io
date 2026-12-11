@@ -3168,6 +3168,135 @@ function manualAccountBalanceForm(key,label,entry){
   return form('account-card-balance:'+key,'<label>'+esc(label)+' balance ($)<input name="amount" inputmode="decimal" maxlength="18" value="'+
     esc(Number.isSafeInteger(entry?.cents)?(entry.cents/100).toFixed(2):'')+'"></label>','Save balance');
 }
+
+let balancePhotoNotice='',balancePhotoRun=0;
+function balancePhotoCandidates(raw){
+  const lines=String(raw||'').slice(0,26000).split(/\r?\n/).map(x=>x.trim().replace(/[−–—]/g,'-')).filter(Boolean);
+  const names={bills:'bills',bill:'bills',billaccount:'bills',billsaccount:'bills',sharedspending:'spending',sharedspendingaccount:'spending',house:'house',houseaccount:'house',savings:'savings',savingsaccount:'savings'};
+  const found=[];
+  for(let i=0;i<lines.length;i++){
+    const title=lines[i].match(/^([A-Za-z ]+?)(?:\s*-?\s*\d{4})?$/);
+    const key=title&&names[title[1].toLowerCase().replace(/\s/g,'')];
+    const available=(lines[i+1]||'').match(/^available\s+balance\b\s*:?\s*(.*)$/i);
+    if(!['bills','spending','house','savings'].includes(key)||!available)continue;
+    const j=/^primary\s+owner\b/i.test(lines[i+2]||'')?i+3:i+2;
+    const value=(available[1]||lines[j]||'').replace(/\s+/g,'').replace(/^\$-/,'-$');
+    if(!/^-?\$(?:\d{1,3}(?:,\d{3}){1,2}|\d{1,9})\.\d{2}$/.test(value))continue;
+    const cents=manualBalanceCents(value);
+    if(Number.isSafeInteger(cents))found.push({key,cents});
+  }
+  return found;
+}
+function balancePhotoMerge(candidates){
+  const values={},conflicts=[];
+  for(const [key] of manualAccounts){
+    const unique=[...new Set(candidates.filter(row=>row.key===key).map(row=>row.cents))];
+    if(unique.length===1)values[key]=unique[0];
+    else if(unique.length>1)conflicts.push(key);
+  }
+  return {values,conflicts};
+}
+function accountBalancePhotoView(){
+  return (balancePhotoNotice?'<p role="status">'+esc(balancePhotoNotice)+'</p>':'')+
+    '<details class="item" id="account-balance-photo"><summary>Import balances from screenshots</summary>'+
+    '<p>Choose today’s bank screenshots from Photos. Peach reads available balances on this device and doesn’t keep the pictures.</p>'+
+    '<label for="balance-photo-files">Choose bank screenshots</label><br><input id="balance-photo-files" type="file" accept="image/*" multiple> '+
+    '<button type="button" id="balance-photo-clear" hidden>Clear selection</button>'+
+    '<p id="balance-photo-status" role="status" aria-live="polite"></p><div id="balance-photo-review"></div></details>';
+}
+function showBalancePhotoReview(host,values,conflicts){
+  const saved=savedAccountBalances();
+  host.innerHTML='<h4>Review balances</h4><p>Leave a field blank to keep its tile unchanged. Use screenshots taken after any payments or transfers you’ve already recorded.</p>'+
+    manualAccounts.map(([key,label])=>{
+      const prior=accountAfterRecordedActivity(key,saved[key]);
+      return '<div style="margin-bottom:12px"><label for="balance-photo-'+key+'">'+esc(label)+'</label><br>'+
+        '<input id="balance-photo-'+key+'" inputmode="decimal" maxlength="18" value="'+esc(Number.isSafeInteger(values[key])?(values[key]/100).toFixed(2):'')+'" placeholder="No change"><br>'+
+        '<small>'+(conflicts.includes(key)?'Different balances found. Check your bank and enter the right one.':Number.isSafeInteger(prior?.cents)?'Peach currently shows '+esc(money(prior.cents/100)):'No balance entered in Peach')+'</small></div>';
+    }).join('')+'<button type="button" id="balance-photo-save">Update balances</button>';
+}
+function saveBalancePhotoReview(fields){
+  const balances={...savedAccountBalances()};
+  let count=0;
+  for(const [key,label] of manualAccounts){
+    const cents=manualBalanceCents(fields[key]);
+    if(cents===null)continue;
+    if(!Number.isSafeInteger(cents))return {error:'Check the dollar amount for '+label+'. Nothing was changed.'};
+    balances[key]={cents,date:today(),snapshot:crypto.randomUUID()};
+    count++;
+  }
+  if(!count)return {error:'Enter or review at least one balance to update.'};
+  const pending={...s,manualAccountBalances:balances};
+  try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}catch{return {error:'The balances couldn’t be saved on this device. Nothing was changed.'};}
+  s=pending;balancePhotoNotice=count+' account balance'+(count===1?'':'s')+' updated on this device.';
+  return {count};
+}
+document.addEventListener('change',async e=>{
+  if(e.target.id!=='balance-photo-files')return;
+  const input=e.target,files=Array.from(input.files||[]),run=++balancePhotoRun;
+  const status=$('balance-photo-status'),host=$('balance-photo-review'),clear=$('balance-photo-clear');
+  host.innerHTML='';clear.hidden=!files.length;
+  if(!files.length){status.textContent='';return;}
+  if(files.length>6){status.textContent='Choose up to 6 screenshots at a time.';return;}
+  let worker,expired=false,failed=0;
+  const active=()=>run===balancePhotoRun&&input.isConnected;
+  const candidates=[];
+  const wait=(p,ms)=>new Promise((resolve,reject)=>{
+    const t=setTimeout(()=>reject(new Error('Photo reader timed out.')),ms);
+    p.then(v=>{clearTimeout(t);resolve(v);},err=>{clearTimeout(t);reject(err);});
+  });
+  status.textContent='Starting the photo reader…';
+  try{
+    const engine=await wait(schedulePhotoEngine(),30000);
+    if(!active())return;
+    const create=engine.createWorker('eng',1,{
+      workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',
+      corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',cacheMethod:'none'
+    }).then(w=>{if(expired)w.terminate().catch(()=>{});return w;});
+    try{worker=await wait(create,45000);}catch(err){expired=true;throw err;}
+    for(let i=0;i<files.length&&active();i++){
+      status.textContent='Reading screenshot '+(i+1)+' of '+files.length+'…';
+      try{
+        const image=await wait(resizeSchedulePhoto(files[i]),12000);
+        if(!active())break;
+        let best=[];
+        for(const mode of ['3','11']){
+          try{
+            await wait(worker.setParameters({tessedit_pageseg_mode:mode}),8000);
+            const result=await wait(worker.recognize(image),25000);
+            const rows=balancePhotoCandidates(result?.data?.text);
+            if(new Set(rows.map(r=>r.key)).size>new Set(best.map(r=>r.key)).size)best=rows;
+          }catch{break;}
+          if(!active()||new Set(best.map(r=>r.key)).size===manualAccounts.length)break;
+        }
+        candidates.push(...best);
+        if(!best.length)failed++;
+      }catch{failed++;}
+    }
+  }catch{failed=files.length;}
+  finally{if(worker)worker.terminate().catch(()=>{});}
+  if(!active())return;
+  input.value='';
+  const {values,conflicts}=balancePhotoMerge(candidates);
+  const n=Object.keys(values).length;
+  status.textContent=(n?'Found '+n+' matching balance'+(n===1?'':'s')+'. Check them below.':'No balances could be matched confidently. Try a clearer screenshot or enter the amounts below.')+
+    (n&&failed?' Some screenshots couldn’t be matched.':'');
+  showBalancePhotoReview(host,values,conflicts);
+});
+document.addEventListener('click',e=>{
+  if(e.target.id==='balance-photo-clear'){
+    balancePhotoRun++;
+    $('balance-photo-files').value='';$('balance-photo-review').innerHTML='';
+    $('balance-photo-status').textContent='';e.target.hidden=true;
+    return;
+  }
+  if(e.target.id!=='balance-photo-save')return;
+  const fields=Object.fromEntries(manualAccounts.map(([key])=>[key,$('balance-photo-'+key)?.value]));
+  const outcome=saveBalancePhotoReview(fields);
+  if(outcome.error){$('balance-photo-status').textContent=outcome.error;return;}
+  accountEditorKey='';render();
+  $('manual-account-heading')?.scrollIntoView({block:'start'});
+});
+
 function manualAccountsView(){
   const balances=savedAccountBalances();
   const active=manualAccounts.find(([key])=>key===accountEditorKey);
@@ -3178,8 +3307,8 @@ function manualAccountsView(){
     manualAccountBalanceForm(active[0],active[1],balances[active[0]])+
     (active[0]==='savings'?'<button type="button" data-moneysection="Savings">Go to savings goals</button>':'');
   return '<section class="item" aria-labelledby="manual-account-heading"><h3 id="manual-account-heading">Account balances</h3>'+
-    '<p class="muted">Tap any account card to view or edit it. Bank balances are entered manually.</p>'+
-    '<div class="grid">'+manualAccounts.map(([key,label,emoji,color])=>manualAccountCard(key,label,emoji,color,balances[key])).join('')+'</div>'+accountTransferView()+
+    '<p class="muted">Tap any account card to edit it, or import balances from bank screenshots.</p>'+
+    '<div class="grid">'+manualAccounts.map(([key,label,emoji,color])=>manualAccountCard(key,label,emoji,color,balances[key])).join('')+'</div>'+accountBalancePhotoView()+accountTransferView()+
     '<section class="item" id="account-card-editor" aria-labelledby="account-card-title" '+(active?'':'hidden')+'>'+content+'</section></section>';
 }
 function billAccountDepositRows(day){
