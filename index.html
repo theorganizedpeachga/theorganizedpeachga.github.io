@@ -104,6 +104,20 @@
 .interaction-demo .interaction-demo-result{margin-top:.8rem;min-height:1em}
 .interaction-demo .interaction-demo-result:not(:empty){background:#fff4e4;border-left:4px solid #9b572c;border-radius:7px;padding:.65rem .8rem}
 .interaction-demo select,.interaction-demo button{min-height:44px}
+.home-chore-boxes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;margin-top:.65rem}
+.home-chore-box{padding:0;margin:0;min-width:0;overflow:hidden;border:1px solid #c9b5cf;border-radius:13px;background:#fffdfb}
+.home-chore-box[open]{grid-column:1/-1}
+.home-chore-box>summary{min-height:62px;box-sizing:border-box;padding:.52rem .62rem;display:flex;flex-direction:column;justify-content:center;gap:.2rem;list-style:none;cursor:pointer;border-left:5px solid #8b6ca6;background:#eee5f7;color:#332538;overflow-wrap:anywhere}
+.home-chore-box[data-home-chore-card=week]>summary{border-left-color:#b87494;background:#fae8f0}
+.home-chore-box>summary::-webkit-details-marker{display:none}
+.home-chore-box>summary:focus-visible{outline:3px solid #854562;outline-offset:-4px}
+.home-chore-box-count{display:flex;justify-content:space-between;align-items:center;gap:.4rem}
+.home-chore-box-count::after{content:"";display:block;width:.46rem;height:.46rem;transform:rotate(45deg);border-right:2px solid currentColor;border-bottom:2px solid currentColor;margin:0 .2rem .2rem 0}
+.home-chore-box[open] .home-chore-box-count::after{transform:rotate(225deg);margin-bottom:-.2rem}
+.home-chore-box-body{padding:.65rem .75rem}
+.home-chore-box-body h4,.home-chore-box-body p{margin:.45rem 0}
+.home-chore-box-body button{margin-top:.55rem}
+.home-chore-device-note{margin:.35rem 0 0;font-size:.82rem}
 .chore-person{margin:.45rem 0;padding:0;border:1px solid #d7c8ce;border-radius:18px;background:#fffdfb;overflow:hidden}
 .chore-person-title{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;justify-content:space-between;margin:0;padding:.8rem .9rem;border-left:7px solid var(--ch-person);background:color-mix(in srgb,var(--ch-person) 13%,white);color:#30222b}
 .chore-person>summary.chore-person-title{min-height:48px;padding:.45rem .7rem;box-sizing:border-box;list-style:none;cursor:pointer;font-weight:750}
@@ -533,38 +547,42 @@ if(!Array.isArray(s.widgets))s.widgets=['income','bills','events','tasks'];
 const pretty=d=>d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}):'No date';
 function ring(label,p,color){p=Math.max(0,Math.min(100,Math.round(p||0)));return '<div class="ring"><div class="circle" style="--ring:'+color+';--pct:'+p+'%"><b>'+p+'%</b></div>'+label+'</div>'}
 const openHomeChoreCards=new Set();
-function homeChoreGroups(date){
-  const people=new Map(householdMembers().map(name=>[householdNameKey(name),{name,rows:[]}]));
-  for(const row of householdChoreRows()){
-    if(row.item.date!==date)continue;
-    const name=row.item.person||'',key=householdNameKey(name);
-    if(!people.has(key))people.set(key,{name,rows:[]});
-    people.get(key).rows.push(row);
-  }
-  return [...people.values()].sort((a,b)=>Number(!a.name)-Number(!b.name));
+function rememberHomeChoreCard(card){
+  if(!card.isConnected)return;
+  const key=card.dataset.homeChoreCard;
+  card.open?openHomeChoreCards.add(key):openHomeChoreCards.delete(key);
 }
-function homePersonChores(){
-  const date=today(),groups=homeChoreGroups(date);
-  const cards=groups.map(({name,rows})=>{
-    const key=householdNameKey(name)||'__unassigned__',done=rows.filter(x=>x.item.done).length;
-    const label=name||'Unassigned';
-    const title=name?familyBadge(name):'<strong>Unassigned</strong>';
-    const tasks=rows.map(({item,index,kind})=>'<label class="chore-summary-row"><input type="checkbox" data-check="'+(kind==='meal'?'meals':'chores')+':'+index+'" '+(item.done?'checked':'')+'> <span><strong>'+
-      (kind==='meal'?esc(cookingTaskName(item)):plannerItemLabel(item))+'</strong><small>'+esc([item.room||item.slot,item.time?routeClock(routeClockMinutes(item.time)):''].filter(Boolean).join(' · '))+'</small></span></label>').join('');
-    return '<details class="family-day-card" data-home-chore-card="'+esc(key)+'" '+(openHomeChoreCards.has(key)?'open':'')+' style="--family-card-color:'+(name?familyProfile(name).color:'#806875')+'">'+
-      '<summary>'+title+'<span class="day-task-counts">'+done+' of '+rows.length+' checked off</span>'+
-      (rows.length?'<progress aria-label="'+esc(label)+' chores checked off" max="'+rows.length+'" value="'+done+'"></progress>':'')+'</summary>'+
-      '<div class="family-day-schedule">'+(tasks||'<p>No chores assigned for today.</p>')+'</div></details>';
-  }).join('');
-  return '<section class="item" aria-labelledby="home-chore-title"><h2 id="home-chore-title">Family chores today</h2>'+
-    (cards?'<div class="family-day-cards">'+cards+'</div>':'<p>No family members or chores yet.</p>')+
-    '<button type="button" data-page="Chores">Open Chores</button></section>';
+function homeChoreChecklists(date){
+  const {from,to}=choreWeek(date);
+  const hidden=new Set(choreHiddenPeople());
+  const assigned=householdChoreRows().filter(({item})=>item.person?.trim()&&!hidden.has(householdNameKey(item.person))&&item.date>=from&&item.date<=to)
+    .sort((a,b)=>a.item.date.localeCompare(b.item.date)||(a.item.time||'99:99').localeCompare(b.item.time||'99:99')||a.item.name.localeCompare(b.item.name));
+  const row=({item,index,kind})=>'<label class="chore-summary-row"><input type="checkbox" data-check="'+(kind==='meal'?'meals':'chores')+':'+index+'" '+(item.done?'checked':'')+'><span><strong>'+
+    (kind==='meal'?esc(cookingTaskName(item)):plannerItemLabel(item))+'</strong><small>'+
+    esc([item.person,item.room||item.slot,item.time?routeClock(routeClockMinutes(item.time)):''].filter(Boolean).join(' · '))+'</small></span></label>';
+  const card=(key,title,rows)=> {
+    const counts=choreChartCounts(rows);
+    const byDate=new Map();
+    for(const record of rows){
+      const day=record.item.date;
+      if(!byDate.has(day))byDate.set(day,[]);
+      byDate.get(day).push(record);
+    }
+    const list=[...byDate].map(([day,items])=>(key==='week'?'<h4>'+esc(new Date(day+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}))+'</h4>':'')+items.map(row).join('')).join('');
+    return '<details class="home-chore-box" data-home-chore-card="'+key+'" '+(openHomeChoreCards.has(key)?'open':'')+'>'+
+      '<summary><strong>'+title+'</strong><small class="home-chore-box-count">'+
+      (counts.total?counts.left?counts.left+' left':'All done':'None assigned')+'</small></summary>'+
+      '<div class="home-chore-box-body">'+(key==='week'?'<p class="muted">'+esc(pretty(from)+' – '+pretty(to))+'</p>':'')+
+      (counts.total?'<p><strong>'+counts.done+' of '+counts.total+' done</strong></p>'+list:'<p>No assigned chores '+(key==='today'?'due today.':'this week.')+'</p>')+
+      '<button type="button" data-page="Chores">Open Chores</button></div></details>';
+  };
+  return '<div class="home-chore-boxes" aria-label="Assigned chores">'+
+    card('today','Chores today',assigned.filter(({item})=>item.date===date))+
+    card('week','Chores this week',assigned)+'</div>'+
+    (peachSharedChoresLink()?'<p class="muted home-chore-device-note">Shows chores saved on this device.</p>':'');
 }
 document.addEventListener('toggle',event=>{
-  const card=event.target;
-  if(!card.matches?.('[data-home-chore-card]')||!card.isConnected)return;
-  const key=card.dataset.homeChoreCard;
-  if(card.open)openHomeChoreCards.add(key);else openHomeChoreCards.delete(key);
+  if(event.target.matches?.('[data-home-chore-card]'))rememberHomeChoreCard(event.target);
 },true);
 function homeCalendarEvents(date){
   return calendarEventEntries(date.slice(0,7)).filter(event=>event.date===date)
@@ -737,7 +755,7 @@ function todayAtAGlance(){
       [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No past-due care reminders')+
     group('petCare','Pet care due today or overdue',petCareEntries().filter(item=>!item.done&&item.date<=date).sort((a,b)=>a.date.localeCompare(b.date)),
       item=>row(item,'data-open-care-pet="'+esc(item.petId)+'"',when(item)),'No pet care due today or overdue')+
-    '</div></section>';
+    '</div>'+homeChoreChecklists(date)+'</section>';
 }
 document.addEventListener('click',event=>{
   const toggle=event.target.closest('[data-glance-toggle]');
@@ -1123,7 +1141,7 @@ setInterval(()=>{
   const sky=document.querySelector('#home-weather-slot .peach-sky');
   if(sky&&sky.dataset.night!==String(homeSkyIsNight(homeWeatherLocation())))homeWeatherSlot();
 },15000);
-function home(){queueMicrotask(()=>ensureHomeWeather());return homeHeader()+homeBillsDeposits()+homePaydayControl()+homeAgendaView(today())+todayAtAGlance()+homePersonChores()+homeMoneySnapshot()+'<details class="item"><summary>Full family schedule</summary>'+familyDayView()+'</details>'+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>k!=='bills'&&widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>k!=='bills'&&!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
+function home(){queueMicrotask(()=>ensureHomeWeather());return homeHeader()+homeBillsDeposits()+homePaydayControl()+homeAgendaView(today())+todayAtAGlance()+homeMoneySnapshot()+'<details class="item"><summary>Full family schedule</summary>'+familyDayView()+'</details>'+medicationToday()+peachImportView()+'<div class="topline"><h2>My daily overview</h2><button data-custom="1">'+(editing?'Done':'Customize')+'</button></div>'+(editing?'<p class="muted">Drag widgets to rearrange, or tap two to swap. Remove or add any widget.</p>':'')+'<div class="grid">'+s.widgets.filter(k=>k!=='bills'&&widgets[k]).map(k=>'<div class="widgetwrap '+(editing?'editwidget':'')+(selected===k?' selected':'')+'" data-widget="'+k+'"><button class="tile" '+(editing?'':'data-page="'+widgets[k][2]+'"')+'>'+widgets[k][0]+'<strong>'+esc(widgets[k][1]())+'</strong></button>'+(editing?'<button class="remove" data-remove="'+k+'" aria-label="Remove widget">×</button>':'')+'</div>').join('')+'</div>'+(editing?'<div class="quick" style="flex-wrap:wrap;margin-top:8px">'+Object.keys(widgets).filter(k=>k!=='bills'&&!s.widgets.includes(k)).map(k=>'<button data-addwidget="'+k+'">+ '+widgets[k][0]+'</button>').join('')+'</div>':'')+'<h2>Quick add</h2><div class="quick"><button data-quick="pay">+ Payment</button><button data-quick="events">+ Event</button><button data-quick="lists">+ Task</button></div><div id="quickform"></div><h2>Your progress</h2><div class="rings">'+ring('Bills paid',100*payments()/(total()||1),'#e98ead')+ring('Goals',100*s.goals.reduce((a,g)=>a+Math.min(g.value,g.target),0)/(s.goals.reduce((a,g)=>a+g.target,0)||1),'#b69bcb')+ring('Chores',100*activePlannerItems(s.chores).filter(x=>x.done).length/(activePlannerItems(s.chores).length||1),'#f6b3a0')+'</div><p class="muted">'+money(payments())+' paid of '+money(total())+'</p><h2>To-do list</h2>'+activePlannerItems(s.lists).filter(x=>!x.done&&(!x.grocery||groceryItemInWeek(x,choreWeek(today())))).map(x=>'<div class="item planner-tinted"'+plannerAccent(x)+'>'+plannerItemLabel(x)+'</div>').join('')+'<p class="muted">Test version · fictional data only · local storage</p>'}
 function swap(a,b){let i=s.widgets.indexOf(a),j=s.widgets.indexOf(b);if(i>=0&&j>=0){[s.widgets[i],s.widgets[j]]=[s.widgets[j],s.widgets[i]];selected=null;save()}}
 document.addEventListener('pointerdown',e=>{let w=e.target.closest('.editwidget');if(!w||e.target.closest('.remove'))return;drag={k:w.dataset.widget,x:e.clientX,y:e.clientY};w.setPointerCapture(e.pointerId)});
 document.addEventListener('pointerup',e=>{if(!drag)return;let a=drag;drag=null;let w=document.elementFromPoint(e.clientX,e.clientY)?.closest('.editwidget');if(Math.hypot(e.clientX-a.x,e.clientY-a.y)>12){if(w)swap(a.k,w.dataset.widget)}else if(selected&&selected!==a.k)swap(selected,a.k);else{selected=selected===a.k?null:a.k;render()}});
@@ -7322,7 +7340,7 @@ for(let p of (s.checks||[]).slice().sort((a,b)=>a.date.localeCompare(b.date))){
   if(!future)arrearsLeft=Math.max(0,arrearsLeft-used);
   left-=used;
 }if(!billOwedCents(b))b.plan=0;const prevInstallment=b.fixedPayoffPaymentCents;if(payoffInstallment!=null)b.fixedPayoffPaymentCents=payoffInstallment;try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{b.payments.pop();b.plan=oldPlan;if(prevInstallment==null)delete b.fixedPayoffPaymentCents;else b.fixedPayoffPaymentCents=prevInstallment;for(let x of payment.checkApplied||[])s.checks[x.index].allocations[b.uid]+=x.amount;return alert('Device storage is full or unavailable. Payment was not saved. Try a smaller attachment or no attachment.')}const notice=money(n)+' recorded for '+b.name+'. '+money(fixedPayoffBill(b)?payoffRemaining(b):billOwedCents(b)/100)+(fixedPayoffBill(b)?' left to pay off.':' still owed.');if(f.recordSurface==='home'){homeRecordedPaymentNotice=notice;calendarRecordedPaymentNotice='';}else if(f.recordSurface==='calendar'){calendarRecordedPaymentNotice=notice;homeRecordedPaymentNotice='';}else{openBill=+i;billsRecordedPayment={bill:b,payment};}if(!billOwedCents(b)){if(fixedPayoffBill(b)?payoffRemaining(b)===0:(b.endDate&&b.repeat!=='One-time'&&nextDate(b)>b.endDate)){earn('payoff:'+(b.payoffGroup||b.uid),'🏆','Final payment completed!',b.name+' · '+money(n),true);return}earn('first-bill','🏅','Bill paid in full!',b.name+' · '+money(Math.min(paid(b),b.amount)));return}}else if(a==='goal'){const name=String(f.name||'').trim().slice(0,160);if(!Number.isFinite(n)||n<=0||!name)return alert('Enter a goal name and a positive target amount.');const pending={...s,goals:[...s.goals,{name,target:n,value:0}]};try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}catch{return alert('The new goal wasn’t saved. Try again.');}s=pending;savingsGoalNotice=name+' saved. Add another goal below anytime.';render();$('peach-add-savings-goal')?.scrollIntoView({block:'nearest'});return;}else if(a==='goalpay'){let g=s.goals[i];if(!g||!Number.isFinite(n)||n<=0)return alert('Enter a positive savings deposit.');const before=g.value;savingsGoalDepositIndex=Number(i);g.value+=n;if(before<g.target&&g.value>=g.target){earn('goal:'+i,'🥇','Goal achieved!',g.name+' · '+money(g.target),true);return}}else if(a==='events'){if(isCalendarAway(f.category)&&f.throughDate&&f.throughDate<f.date)return alert('The last day away cannot be before the first day.');if(f.repeat==='Quarterly'&&f.endDate&&f.endDate<f.date)return alert('The end date must be on or after the first event.');if(!isCalendarAway(f.category)&&calendarFamilyAway(f.date)&&!confirm('Family vacation is on the calendar for '+pretty(f.date)+'. Add this event anyway?'))return;s.events.push({...f,person:f.category==='Family vacation'?'':isCalendarAvailability(f.category)?saveTaskAssignee(f):f.person||'',countdown:f.countdown==='on',repeat:f.repeat==='Quarterly'?'Quarterly':'One-time',endDate:f.repeat==='Quarterly'?f.endDate||'':'',done:false});}else s[a].push({...f,done:false});save()});document.addEventListener('click',e=>{let d=e.target.dataset;if(d.page){page=d.page;editing=false;selected=null;render();window.scrollTo(0,0)}if(d.move!==undefined){let i=+d.move;if(i>0){[s.bills[i-1],s.bills[i]]=[s.bills[i],s.bills[i-1]];save()}}});document.addEventListener('change',e=>{if(e.target.dataset.check){let [k,i]=e.target.dataset.check.split(':');const item=s[k][i];
-  if(k==='chores'||(k==='meals'&&isCookingChore(item))){snapshotChorePanels();commitChoreCompletion(item,e.target.checked);return;}
+  if(k==='chores'||(k==='meals'&&isCookingChore(item))){snapshotChorePanels();document.querySelectorAll('[data-home-chore-card]').forEach(rememberHomeChoreCard);commitChoreCompletion(item,e.target.checked);return;}
   item.done=e.target.checked;
   if(k==='care'&&item.done){
     const next=nextMonthlyRefill(item);
