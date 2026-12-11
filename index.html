@@ -104,11 +104,12 @@
 .interaction-demo .interaction-demo-result{margin-top:.8rem;min-height:1em}
 .interaction-demo .interaction-demo-result:not(:empty){background:#fff4e4;border-left:4px solid #9b572c;border-radius:7px;padding:.65rem .8rem}
 .interaction-demo select,.interaction-demo button{min-height:44px}
-.home-chore-boxes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;margin-top:.65rem}
+.home-chore-boxes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.45rem;margin-top:.65rem}
 .home-chore-box{padding:0;margin:0;min-width:0;overflow:hidden;border:1px solid #c9b5cf;border-radius:13px;background:#fffdfb}
 .home-chore-box[open]{grid-column:1/-1}
 .home-chore-box>summary{min-height:62px;box-sizing:border-box;padding:.52rem .62rem;display:flex;flex-direction:column;justify-content:center;gap:.2rem;list-style:none;cursor:pointer;border-left:5px solid #8b6ca6;background:#eee5f7;color:#332538;overflow-wrap:anywhere}
 .home-chore-box[data-home-chore-card=week]>summary{border-left-color:#b87494;background:#fae8f0}
+.home-chore-box[data-home-chore-card=month]>summary{border-left-color:#698b80;background:#e4f2eb}
 .home-chore-box>summary::-webkit-details-marker{display:none}
 .home-chore-box>summary:focus-visible{outline:3px solid #854562;outline-offset:-4px}
 .home-chore-box-count{display:flex;justify-content:space-between;align-items:center;gap:.4rem}
@@ -555,22 +556,25 @@ function homeChorePeople(){
   const hidden=new Set(choreHiddenPeople());
   return [...new Map(householdMembers().filter(name=>!hidden.has(householdNameKey(name))).map(name=>[householdNameKey(name),name])).entries()];
 }
+function selectedHomeChorePerson(people=homeChorePeople()){
+  return people.some(([key])=>key===homeChorePerson)?homeChorePerson:(people.length===1?people[0][0]:'');
+}
 function rememberHomeChoreCard(card){
   if(!card.isConnected)return;
   const key=card.dataset.homeChoreCard;
   card.open?openHomeChoreCards.add(key):openHomeChoreCards.delete(key);
 }
 function homeChoreChecklists(date){
-  const {from,to}=choreWeek(date);
-  const hidden=new Set(choreHiddenPeople()),people=homeChorePeople();
-  const selected=people.some(([key])=>key===homeChorePerson)?homeChorePerson:(people.length===1?people[0][0]:'');
-  const assigned=householdChoreRows().filter(({item})=>selected&&item.person?.trim()&&!hidden.has(householdNameKey(item.person))&&
-    householdNameKey(item.person)===selected&&item.date>=from&&item.date<=to)
+  const week=choreWeek(date),month=choreChartRange(date,'Monthly');
+  const people=homeChorePeople(),selected=selectedHomeChorePerson(people);
+  const inRange=(item,{from,to})=>item.date>=from&&item.date<=to;
+  const assigned=householdChoreRows().filter(({item})=>selected&&householdNameKey(item.person||'')===selected&&
+    (inRange(item,week)||inRange(item,month)))
     .sort((a,b)=>a.item.date.localeCompare(b.item.date)||(a.item.time||'99:99').localeCompare(b.item.time||'99:99')||a.item.name.localeCompare(b.item.name));
   const row=({item,index,kind})=>'<label class="chore-summary-row"><input type="checkbox" data-check="'+(kind==='meal'?'meals':'chores')+':'+index+'" '+(item.done?'checked':'')+'><span><strong>'+
     (kind==='meal'?esc(cookingTaskName(item)):plannerItemLabel(item))+'</strong><small>'+
     esc([item.person,item.room||item.slot,item.time?routeClock(routeClockMinutes(item.time)):''].filter(Boolean).join(' · '))+'</small></span></label>';
-  const card=(key,title,rows)=> {
+  const card=(key,title,rows,period)=> {
     const counts=choreChartCounts(rows);
     const byDate=new Map();
     for(const record of rows){
@@ -578,19 +582,20 @@ function homeChoreChecklists(date){
       if(!byDate.has(day))byDate.set(day,[]);
       byDate.get(day).push(record);
     }
-    const list=[...byDate].map(([day,items])=>(key==='week'?'<h4>'+esc(new Date(day+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}))+'</h4>':'')+items.map(row).join('')).join('');
+    const list=[...byDate].map(([day,items])=>(key!=='today'?'<h4>'+esc(new Date(day+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}))+'</h4>':'')+items.map(row).join('')).join('');
     return '<details class="home-chore-box" data-home-chore-card="'+key+'" '+(openHomeChoreCards.has(key)?'open':'')+'>'+
       '<summary><strong>'+title+'</strong><small class="home-chore-box-count">'+
-      (!selected?'Choose your name':counts.total?counts.left?counts.left+' left':'All done':'None assigned')+'</small></summary>'+
-      '<div class="home-chore-box-body">'+(key==='week'?'<p class="muted">'+esc(pretty(from)+' – '+pretty(to))+'</p>':'')+
-      (counts.total?'<p><strong>'+counts.done+' of '+counts.total+' done</strong></p>'+list:!selected?'<p>Choose your name above to see your chores.</p>':'<p>No assigned chores '+(key==='today'?'due today.':'this week.')+'</p>')+
+      (!selected?'Choose your name':counts.left+' left')+'</small></summary>'+
+      '<div class="home-chore-box-body"><p class="muted">'+esc(period)+'</p>'+
+      (counts.total?'<p><strong>'+counts.done+' of '+counts.total+' done</strong></p>'+list:!selected?'<p>Choose your name above to see your chores.</p>':'<p>No assigned chores '+(key==='today'?'due today.':key==='week'?'this week.':'this month.')+'</p>')+
       '<button type="button" data-page="Chores">Open Chores</button></div></details>';
   };
   const picker=people.length?'<label class="home-chore-picker" for="home-chore-person">My chores <select id="home-chore-person">'+
     '<option value="" disabled '+(!selected?'selected':'')+'>Choose your name</option>'+people.map(([key,name])=>'<option value="'+esc(key)+'" '+(key===selected?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>':'';
   return picker+'<div class="home-chore-boxes" aria-label="Assigned chores">'+
-    card('today','Chores today',assigned.filter(({item})=>item.date===date))+
-    card('week','Chores this week',assigned)+'</div>'+
+    card('today','Daily',assigned.filter(({item})=>item.date===date),pretty(date))+
+    card('week','Weekly',assigned.filter(({item})=>inRange(item,week)),pretty(week.from)+' – '+pretty(week.to))+
+    card('month','Monthly',assigned.filter(({item})=>inRange(item,month)),new Date(date+'T12:00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'}))+'</div>'+
     (peachSharedChoresLink()?'<p class="muted home-chore-device-note">Shows chores saved on this device.</p>':'');
 }
 document.addEventListener('toggle',event=>{
@@ -5044,6 +5049,7 @@ function familyDayEntries(person,date){
       const assigned=item.person||'';
       if(item.date!==date||(key&&householdNameKey(assigned)!==key))continue;
       const cooking=collection==='meals'&&isCookingChore(item);
+      if((collection==='chores'||cooking)&&(!selectedHomeChorePerson()||householdNameKey(assigned)!==selectedHomeChorePerson()))continue;
       entries.push({name:cooking?cookingTaskName(item):item.name,label:cooking?'Cooking chore':collection==='events'?(item.category||'Event'):label,person:assigned,
         time:item.time||'',emoji:item.emoji,accent:item.accent,done:!!item.done,countAsTask:collection==='chores'||collection==='lists'||cooking,detail:[item.room||item.slot||item.location,choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '),reminderPharmacy:item.fulfillmentId?rxFulfillmentPharmacy(item):null,page});
     }
@@ -5528,14 +5534,17 @@ function rotationDates(){
       dates.add(dateKey(day));
     }
   }
-  const monthlyChores=page==='Chores'&&choreChartPeriod()==='Monthly';
-  const monthlyFamily=page==='Home'&&familyDayPeriod()==='Monthly';
-  if(page==='Calendar'||monthlyChores||monthlyFamily){
-    const selectedMonth=page==='Calendar'?(calMonth||today().slice(0,7)):
-      ((monthlyFamily?familyDayDate:chorePickerDate)||today()).slice(0,7);
+  const months=new Set();
+  if(page==='Calendar')months.add(calMonth||today().slice(0,7));
+  if(page==='Chores'&&choreChartPeriod()==='Monthly')months.add((chorePickerDate||today()).slice(0,7));
+  if(page==='Home'){
+    if(selectedHomeChorePerson())months.add(today().slice(0,7));
+    if(familyDayPeriod()==='Monthly'&&selectedHomeChorePerson())months.add((familyDayDate||today()).slice(0,7));
+  }
+  for(const selectedMonth of months){
     const month=selectedMonth.split('-').map(Number);
     const end=new Date(month[0],month[1],0).getDate();
-    for(let day=1;day<=end;day++)dates.add(month[0]+'-'+String(month[1]).padStart(2,'0')+'-'+String(day).padStart(2,'0'));
+    for(let day=1;day<=end;day++)dates.add(selectedMonth+'-'+String(day).padStart(2,'0'));
   }
   for(const goal of s.choreGoals||[]){
     if(goal.kind!=='all')continue;
