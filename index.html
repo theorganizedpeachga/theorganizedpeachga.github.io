@@ -2651,7 +2651,84 @@ function calendarMonthDayCell(key,day,items,colors){
     (chips.length?'<span class="cal-day-count" aria-hidden="true">'+(chips.length>99?'99+':chips.length)+'</span>':'')+
     '<span class="cal-chip-stack" aria-hidden="true">'+chips.slice(0,3).map(x=>'<em class="calchip" style="background:'+(x.color||colors[x.kind]||colors.Event)+(styleColor(x.accent)?';box-shadow:inset 0 -3px '+styleColor(x.accent):'')+'">'+plannerItemLabel(x,x.kind==='Bill'?x.name.split(' · ')[0]:x.name)+(x.done?' ✓':'')+'</em>').join('')+(chips.length>3?'<small>+'+(chips.length-3)+'</small>':'')+'</span></button>';
 }
-function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=combineCalendarBillEntries([...calendarEventEntries(calMonth),...vehicleCalendarEntries(calMonth),...projectedQuarterlyBills(calMonth),...datedPaymentsOnCalendar(),...recordedBillPaymentsOnCalendar(calMonth),...s.bills.flatMap((b,i)=>{const owed=billOwedCents(b);if(b.removed||(fixedPayoffBill(b)&&!owed&&!paid(b)))return [];let a=[{name:b.name+' · '+money(owed?owed/100:Math.min(fixedPayoffPaymentCents(b)/100,paid(b))),date:b.date,kind:'Bill',bill:i,accent:b.accent,emoji:b.emoji,done:!owed,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&owed){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).filter(({item})=>!rxReminderPaused(item)).map(({item,index})=>({...item,kind:'Care',source:'care',index,petId:petForFulfillment(item)})),...petCareEntries(),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])]).filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false&&(!s.calendarPerson||entry.kind==='Family vacation'||householdNameKey(entry.person||'')===householdNameKey(s.calendarPerson)));let colors={Bill:'#f6b3a0','Planned payment':'#ffe7c6',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarCountdowns()+calendarPersonFilter()+calendarFilters()+calendarAvailabilityLegend(entries.filter(x=>x.date?.startsWith(calMonth)))+schedulePhotoView(calDay)+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key);h+=calendarMonthDayCell(key,n,items,colors)}h+='</div><p class="muted cal-month-help">Tap a date to see its full list below. A badge shows how many entries are on that day.</p><h3 id="peach-selected-calendar-day">'+pretty(calDay)+'</h3>'+(!entries.some(x=>x.date===calDay)?'<p class="muted">Nothing scheduled for this day.</p>':'')+(calendarRecordedPaymentNotice?'<p role="status">'+esc(calendarRecordedPaymentNotice)+'</p>':'')+calendarRemovalView(calDay)+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry'+(isCalendarAvailability(x.kind)?' calendar-availability-entry':'')+'" style="background:'+(isCalendarAvailability(x.kind)?'#fffafc':x.color||colors[x.kind]||colors.Event)+(isCalendarAvailability(x.kind)?';--availability-color:'+(x.kind==='Family vacation'?'#745594':familyProfile(x.person||'').color):styleColor(x.accent)?';border-left:5px solid '+styleColor(x.accent):'')+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time+(x.endTime?'–'+x.endTime:'')):'')+'</small><strong>'+plannerItemLabel(x)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+calendarBillAmounts(x)+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+(x.petId?petCareButton(x.petId,'Open pet medications'):'<button data-page="Care">Open medication schedules</button>'):'')+(x.vehicleId?'<button type="button" data-open-vehicle="'+esc(x.vehicleId)+'">Open vehicle history</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option><option>Work shift</option><option>Unavailable</option><option>Family vacation</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Start time (optional)<input type="time" name="time"></label><label>End time (optional)<input type="time" name="endTime"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+calendarRepeatFields()+availabilityThroughField()+countdownField()+householdPersonField(),'Add to calendar')+'</details>'+vehicleMaintenanceView();return h}
+const peachPublicSchoolClosures = {
+ 'carroll': {label:'Carroll County Schools', source:'https://files-backend.assets.thrillshare.com/documents/asset/uploaded_file/3964/Ccs/2bcb400a-3632-4df7-8fa3-57c2ce5fd7b3/2026_-_2027_Approved_Calendar_February_13__202.pdf?disposition=inline', dates:[
+  ['2026-09-07','2026-09-07','Labor Day · no school'],
+  ['2026-10-12','2026-10-16','Fall break'],
+  ['2026-11-02','2026-11-02','Professional learning day · no school'],
+  ['2026-11-23','2026-11-27','Thanksgiving break'],
+  ['2026-12-21','2027-01-01','Winter break'],
+  ['2027-01-04','2027-01-04','Teacher workday · no school'],
+  ['2027-01-18','2027-01-18','MLK Day · no school'],
+  ['2027-02-15','2027-02-19','Scheduled winter break · confirm weather make-up'],
+  ['2027-03-19','2027-03-19','Scheduled student day off · confirm weather make-up'],
+  ['2027-04-05','2027-04-09','Spring break']
+ ]}
+};
+const peachFederalHolidaySource='https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/';
+const peachCalendarIsoUtc=d=>d.toISOString().slice(0,10);
+function peachFederalHolidayRows(from,to){
+  const rows=[],within=(d)=>d>=from&&d<=to;
+  const emit=(d,title)=>{const key=peachCalendarIsoUtc(d);if(within(key))rows.push({kind:'holiday',title,start:key,end:key,source:peachFederalHolidaySource});};
+  for(let y=+from.slice(0,4)-1;y<=+to.slice(0,4)+1;y++){
+    if(y<1900||y>2200)continue;
+    const fixed=[[0,1,'New Year’s Day'],[6,4,'Independence Day'],[10,11,'Veterans Day'],[11,25,'Christmas Day']];
+    if(y>=2021)fixed.push([5,19,'Juneteenth National Independence Day']);
+    for(const [m,day,title] of fixed){
+      const d=new Date(Date.UTC(y,m,day));emit(d,title);
+      const w=d.getUTCDay();if(w===0||w===6){d.setUTCDate(day+(w===0?1:-1));emit(d,title+' (observed)');}
+    }
+    const nth=[[1,1,3,'Presidents Day'],[8,1,1,'Labor Day'],[9,1,2,'Columbus Day'],[10,4,4,'Thanksgiving Day']];
+    if(y>=1986)nth.push([0,1,3,'Martin Luther King Jr. Day']);
+    for(const [m,w,n,title] of nth){const d=new Date(Date.UTC(y,m,1));d.setUTCDate(1+(w-d.getUTCDay()+7)%7+(n-1)*7);emit(d,title);}
+    const memorial=new Date(Date.UTC(y,5,0));memorial.setUTCDate(memorial.getUTCDate()-(memorial.getUTCDay()+6)%7);emit(memorial,'Memorial Day');
+  }
+  return rows;
+}
+function peachCalendarPublicRows(from,to,options){
+  const rows=options.holidays?peachFederalHolidayRows(from,to):[];
+  for(const name of options.schools){
+    if(!Object.hasOwn(peachPublicSchoolClosures,name))continue;
+    const source=peachPublicSchoolClosures[name];
+    for(const [start,end,title] of source.dates){
+      if(end<from||start>to)continue;
+      for(let d=new Date((start<from?from:start)+'T12:00:00Z');peachCalendarIsoUtc(d)<=end&&peachCalendarIsoUtc(d)<=to;d.setUTCDate(d.getUTCDate()+1)){
+        if(d.getUTCDay()===0||d.getUTCDay()===6)continue;
+        const key=peachCalendarIsoUtc(d);
+        rows.push({kind:'school',title:source.label+' · '+title,start:key,end:key,source:source.source});
+      }
+    }
+  }
+  return rows;
+}
+
+const peachPublicDatesKey='peach-public-dates-display-v1';
+let peachPublicDatesPanelOpen=false;
+function peachPublicDateSettings(){
+  try{return JSON.parse(localStorage.getItem(peachPublicDatesKey)||'{}')||{};}catch{return {};}
+}
+function peachPublicDatePanel(){
+  const prefs=peachPublicDateSettings();
+  return '<details id="peach-public-dates"'+(peachPublicDatesPanelOpen?' open':'')+'><summary>Holidays & school dates</summary>'+
+    '<label><input type="checkbox" data-peach-public-date="holidays"'+(prefs.holidays!==false?' checked':'')+'> U.S. federal holidays</label>'+
+    '<label><input type="checkbox" data-peach-public-date="carroll"'+(prefs.carroll!==false?' checked':'')+'> Carroll County Schools, Georgia</label>'+
+    '<p class="muted">Published school days off for 2026–27, not live closure alerts. These display separately from your saved events and bills.</p>'+
+    '<p><a href="'+esc(peachPublicSchoolClosures.carroll.source)+'" target="_blank" rel="noopener noreferrer">Official school calendar</a></p></details>';
+}
+function peachPublicEntries(month,count){
+  const prefs=peachPublicDateSettings();
+  return peachCalendarPublicRows(month+'-01',month+'-'+String(count).padStart(2,'0'),{holidays:prefs.holidays!==false,schools:prefs.carroll!==false?['carroll']:[]})
+    .map(row=>({name:row.title,date:row.start,kind:row.kind==='school'?'No school':'U.S. federal holiday',color:row.kind==='school'?'#dce6fa':'#ffe5a5'}));
+}
+document.addEventListener('change',event=>{
+  const key=event.target.dataset?.peachPublicDate;
+  if(!['holidays','carroll'].includes(key))return;
+  try{localStorage.setItem(peachPublicDatesKey,JSON.stringify({...peachPublicDateSettings(),[key]:event.target.checked}));}catch{return;}
+  peachPublicDatesPanelOpen=true;render();
+  document.querySelector('[data-peach-public-date="'+key+'"]')?.focus({preventScroll:true});
+});
+
+function calendarView(){calDay??=today();calMonth??=calDay.slice(0,7);let d=new Date(calMonth+'-01T12:00:00'),count=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let entries=combineCalendarBillEntries([...calendarEventEntries(calMonth),...vehicleCalendarEntries(calMonth),...projectedQuarterlyBills(calMonth),...datedPaymentsOnCalendar(),...recordedBillPaymentsOnCalendar(calMonth),...s.bills.flatMap((b,i)=>{const owed=billOwedCents(b);if(b.removed||(fixedPayoffBill(b)&&!owed&&!paid(b)))return [];let a=[{name:b.name+' · '+money(owed?owed/100:Math.min(fixedPayoffPaymentCents(b)/100,paid(b))),date:b.date,kind:'Bill',bill:i,accent:b.accent,emoji:b.emoji,done:!owed,color:billStatus(b).color,status:billStatus(b).label}];if(b.date&&b.remind>0&&owed){let t=new Date(b.date+'T12:00:00');t.setDate(t.getDate()-b.remind);a.push({name:b.name+' reminder',date:dateKey(t),kind:'Reminder',bill:i})}return a}),...indexedPlannerItems(s.care).filter(({item})=>!rxReminderPaused(item)).map(({item,index})=>({...item,kind:'Care',source:'care',index,petId:petForFulfillment(item)})),...petCareEntries(),...activePlannerItems(s.meals).map(x=>({...x,kind:'Meal'})),...activePlannerItems(s.chores).map(x=>({...x,kind:'Chore'})),...Array.from({length:count},(_,index)=>calMonth+'-'+String(index+1).padStart(2,'0')).flatMap(date=>[...medicationEntriesForDate(date),...medicationRefillsForDate(date)])]).filter(entry=>s.calendarFilters?.[calendarCategory(entry)]!==false&&(!s.calendarPerson||entry.kind==='Family vacation'||householdNameKey(entry.person||'')===householdNameKey(s.calendarPerson)));entries.push(...peachPublicEntries(calMonth,count));let colors={Bill:'#f6b3a0','Planned payment':'#ffe7c6',Appointment:'#d8c5ef',Event:'#f5bfd3',Reminder:'#ffe5a5',Care:'#d8c5ef',Meal:'#cce6ce',Chore:'#dce6fa'};let h='<h2>Calendar</h2>'+(followUpNotice?'<p role="status">'+esc(followUpNotice)+'</p>':'')+calendarCountdowns()+calendarPersonFilter()+calendarFilters()+peachPublicDatePanel()+calendarAvailabilityLegend(entries.filter(x=>x.date?.startsWith(calMonth)))+schedulePhotoView(calDay)+dayRouteForm(calDay)+'<div class="calhead"><button data-calstep="-1">‹</button><strong>'+d.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</strong><button data-calstep="1">›</button></div><div class="calgrid">'+['S','M','T','W','T','F','S'].map(x=>'<b>'+x+'</b>').join('')+'<span></span>'.repeat(d.getDay());for(let n=1;n<=count;n++){let key=calMonth+'-'+String(n).padStart(2,'0'),items=entries.filter(x=>x.date===key);h+=calendarMonthDayCell(key,n,items,colors)}h+='</div><p class="muted cal-month-help">Tap a date to see its full list below. A badge shows how many entries are on that day.</p><h3 id="peach-selected-calendar-day">'+pretty(calDay)+'</h3>'+(!entries.some(x=>x.date===calDay)?'<p class="muted">Nothing scheduled for this day.</p>':'')+(calendarRecordedPaymentNotice?'<p role="status">'+esc(calendarRecordedPaymentNotice)+'</p>':'')+calendarRemovalView(calDay)+entries.filter(x=>x.date===calDay).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(x=>'<div class="calentry'+(isCalendarAvailability(x.kind)?' calendar-availability-entry':'')+'" style="background:'+(isCalendarAvailability(x.kind)?'#fffafc':x.color||colors[x.kind]||colors.Event)+(isCalendarAvailability(x.kind)?';--availability-color:'+(x.kind==='Family vacation'?'#745594':familyProfile(x.person||'').color):styleColor(x.accent)?';border-left:5px solid '+styleColor(x.accent):'')+'"><small>'+esc(x.kind)+(x.status?' · '+esc(x.status):'')+(x.time?' · '+esc(x.time+(x.endTime?'–'+x.endTime:'')):'')+'</small><strong>'+plannerItemLabel(x)+(x.done?(x.bill!==undefined?' ✓ Paid':' ✓ Done'):'')+'</strong>'+calendarBillAmounts(x)+familyBadge(x.person)+calendarMapLinks(x.location)+(x.medication?(x.instructions?'<p class="visit-note">'+esc(x.instructions)+'</p>':'')+(x.petId?petCareButton(x.petId,'Open pet medications'):'<button data-page="Care">Open medication schedules</button>'):'')+(x.vehicleId?'<button type="button" data-open-vehicle="'+esc(x.vehicleId)+'">Open vehicle history</button>':'')+calendarEntryTools(x)+'</div>').join('')+'<details><summary>+ Add to calendar</summary>'+form('events',field('name','Title')+'<label>Type<select name="category"><option>Event</option><option>Appointment</option><option>Reminder</option><option>Other</option><option>Work shift</option><option>Unavailable</option><option>Family vacation</option></select></label><label>Date<input type="date" name="date" required value="'+calDay+'"></label><label>Start time (optional)<input type="time" name="time"></label><label>End time (optional)<input type="time" name="endTime"></label><label>Location (optional)<input name="location" maxlength="300" placeholder="Address or venue"></label><label>Notes<input name="notes"></label>'+calendarRepeatFields()+availabilityThroughField()+countdownField()+householdPersonField(),'Add to calendar')+'</details>'+vehicleMaintenanceView();return h}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-calday],[data-calstep],[data-calbill],[data-calseries],[data-calendar-colors]');if(!b)return;if(b.hasAttribute('data-calendar-colors')){page='Home';render();const settings=$('family-settings');if(settings){settings.open=true;settings.scrollIntoView({block:'start'});}}else if(b.dataset.calseries){calDay=b.dataset.calseries;calMonth=calDay.slice(0,7);render()}else if(b.dataset.calday){calDay=b.dataset.calday;render()}else if(b.dataset.calstep){let d=new Date(calMonth+'-01T12:00:00');d.setMonth(d.getMonth()+Number(b.dataset.calstep));calMonth=dateKey(d).slice(0,7);calDay=calMonth+'-01';render()}else{page='Money';moneySection='Bills';openBill=Number(b.dataset.calbill);render();document.getElementById('billpanel'+openBill)?.scrollIntoView({block:'center'})}});
 let selectedCheck=0;
 let weekOffset=0;
