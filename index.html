@@ -2628,6 +2628,16 @@ function paidNextDue(bill,remaining){
   const date=remaining===0?nextBillCycleDate(bill):'';
   return date?'<small>Next due '+pretty(date)+'</small>':'';
 }
+function savedBillDateOrder(a,b){
+  const day=x=>schedulePhotoValidDate(x?.date)?x.date:'9999-12-31';
+  return day(a).localeCompare(day(b))||String(a?.name||'').localeCompare(String(b?.name||''));
+}
+function checkedBillSection(label,build){
+  try{return build();}catch(error){
+    console.warn('Could not draw Bills section',label,error?.name);
+    return '<p class="item" role="status">'+esc(label)+' couldn’t load. Your saved bills haven’t changed.</p>';
+  }
+}
 function billListCard(bill,index){
   try{return billCard(bill,index)}catch(error){
     console.warn('Could not draw a bill card',error?.name);
@@ -2641,18 +2651,24 @@ function billsRenderFallback(error){
     (Array.isArray(s.bills)?s.bills.filter(b=>b&&!b.removed&&!b.statementSuperseded).map(b=>'<article class="item"><strong>'+esc(b.name||'Saved bill')+'</strong><p>'+esc(pretty(b.date))+'</p></article>').join(''):'')+
     '<button type="button" data-moneysection="Bills">Try the full Bills view again</button>';
 }
+function classifySavedBill(bill){
+  try{
+    if(billOwedCents(bill)>0)return 'unpaid';
+    return !fixedPayoffBill(bill)||paid(bill)>0?'paid':'not due';
+  }catch{return 'unpaid'}
+}
 function paidBillsView(){
   const bills=indexedPlannerItems(s.bills).map(({item,index})=>({bill:item,index}))
-    .filter(({bill})=>billOwedCents(bill)===0&&(!fixedPayoffBill(bill)||paid(bill)>0))
-    .map(item=>({...item,lastPaid:item.bill.payments.reduce((latest,payment)=>payment.date>latest?payment.date:latest,'')}))
+    .filter(({bill})=>classifySavedBill(bill)==='paid')
+    .map(item=>({...item,lastPaid:item.bill.payments.reduce((latest,payment)=>schedulePhotoValidDate(payment?.date)&&payment.date>latest?payment.date:latest,'')}))
     .sort((a,b)=>b.lastPaid.localeCompare(a.lastPaid));
   return bills.length?'<section aria-labelledby="paid-bills"><h3 id="paid-bills">Paid bills</h3>'+
     bills.map(({bill,index})=>billListCard(bill,index)).join('')+'</section>':'';
 }
 function unpaidBillsView(){
   const byPriority=s.billOrder==='priority';
-  const bills=indexedPlannerItems(s.bills).map(({item,index})=>({bill:item,index})).filter(({bill})=>billOwedCents(bill)>0);
-  if(!byPriority)bills.sort((a,b)=>(a.bill.date||'9999').localeCompare(b.bill.date||'9999'));
+  const bills=indexedPlannerItems(s.bills).map(({item,index})=>({bill:item,index})).filter(({bill})=>classifySavedBill(bill)==='unpaid');
+  if(!byPriority)bills.sort((a,b)=>savedBillDateOrder(a.bill,b.bill));
   return '<label for="bill-order">Sort bills</label> <select id="bill-order">'+
     '<option value="due" '+(!byPriority?'selected':'')+'>Due date</option>'+
     '<option value="priority" '+(byPriority?'selected':'')+'>Payment priority</option></select>'+
@@ -2672,7 +2688,7 @@ function datedPaymentsOnCalendar(){
   return [...activePlannerItems(s.datedPaymentPlans||[]).map(item=>({...item,name:item.name+' · '+money(item.amount),kind:'Planned payment'})),...linked];
 }
 function datedPaymentPlansView(){
-  const rows=indexedPlannerItems(s.datedPaymentPlans||[]).sort((a,b)=>a.item.date.localeCompare(b.item.date)||a.item.name.localeCompare(b.item.name));
+  const rows=indexedPlannerItems(s.datedPaymentPlans||[]).sort((a,b)=>savedBillDateOrder(a.item,b.item));
   if(!rows.length)return '';
   return '<details class="item" id="dated-payment-plans"><summary>Planned payments by date ('+rows.length+')</summary>'+
     '<p>These are your intended payment dates and amounts. They don’t change any bill balance, due date, or payment history.</p>'+
@@ -3026,7 +3042,7 @@ function saveManualAccounts(fields){
 }
 let selectedBillRemovalNotice='';
 function selectedBillRemovalView(){
-  const rows=indexedPlannerItems(s.bills).sort((a,b)=>(a.item.date||'9999').localeCompare(b.item.date||'9999')||a.item.name.localeCompare(b.item.name));
+  const rows=indexedPlannerItems(s.bills).sort((a,b)=>savedBillDateOrder(a.item,b.item));
   const recent=s.lastBillRemovalBatch&&s.bills.some(bill=>bill.removed==='removed'&&bill.removalBatch===s.lastBillRemovalBatch);
   return (selectedBillRemovalNotice||recent?'<div class="item" role="status">'+esc(selectedBillRemovalNotice||'Bills you removed can be restored.')+
       (recent?' <button type="button" id="undo-last-bills">Undo last removal</button>':'')+'</div>':'')+
@@ -3096,7 +3112,7 @@ function moneyOverview(){
     moneyOverviewTile('Debt','💳',caption,'#FAD4E4',debt.known?money(debt.total):'')+
     moneyOverviewTile('Achievements','🏅','Celebrate your progress','#FFF0C9')+'</div>';
 }
-function moneyView(){let back='<button data-moneysection="Overview">‹ My Money</button>';if(moneySection==='Suggestions')return '<button data-moneysection="'+suggestionsFrom+'">'+(suggestionsFrom==='Bills'?'‹ Bills':'‹ My Money')+'</button>'+suggestionsView();if(moneySection==='Plan')return '<button data-moneysection="Income">‹ Income</button>'+planCheckView();if(moneySection==='Income')return back+paycheckView()+'<details><summary>Edit budget income</summary>'+form('income',field('amount','Budget income','number'),'Set income')+'</details>';if(moneySection==='Bills')return (debtPayReturn?'<button data-moneysection="Debt">‹ Back to Debt</button>':back)+'<h2>Payday priorities</h2>'+billSummary()+selectedBillRemovalView()+datedPaymentPlansView()+'<button data-moneysection="Suggestions" data-suggestions-from="Bills">💡 Bill payment suggestions</button><button id="add-bill-button" type="button" aria-expanded="false" aria-controls="add-bill-form">＋ Add bill</button><div id="add-bill-form" hidden>'+form('bill',field('name','Bill name')+field('amount','Amount','number')+field('date','Due date','date')+recurrenceFields()+billAccountFundingFields()+billPayFields()+plannerStyleFields(),'Save new bill')+'</div>'+unpaidBillsView()+paidBillsView();if(moneySection==='Savings')return back+savingsView()+familySavingsGoalsView();if(moneySection==='Achievements')return back+achievements();if(moneySection==='Debt')return back+debtView();if(moneySection==='Spending')return back+'<h2>Spending</h2>'+manualAccountsView();return moneyOverview()}
+function moneyView(){let back='<button data-moneysection="Overview">‹ My Money</button>';if(moneySection==='Suggestions')return '<button data-moneysection="'+suggestionsFrom+'">'+(suggestionsFrom==='Bills'?'‹ Bills':'‹ My Money')+'</button>'+suggestionsView();if(moneySection==='Plan')return '<button data-moneysection="Income">‹ Income</button>'+planCheckView();if(moneySection==='Income')return back+paycheckView()+'<details><summary>Edit budget income</summary>'+form('income',field('amount','Budget income','number'),'Set income')+'</details>';if(moneySection==='Bills')return (debtPayReturn?'<button data-moneysection="Debt">‹ Back to Debt</button>':back)+'<h2>Payday priorities</h2>'+checkedBillSection('Bill totals',billSummary)+checkedBillSection('Remove bills',selectedBillRemovalView)+checkedBillSection('Planned payments',datedPaymentPlansView)+'<button data-moneysection="Suggestions" data-suggestions-from="Bills">💡 Bill payment suggestions</button><button id="add-bill-button" type="button" aria-expanded="false" aria-controls="add-bill-form">＋ Add bill</button><div id="add-bill-form" hidden>'+form('bill',field('name','Bill name')+field('amount','Amount','number')+field('date','Due date','date')+recurrenceFields()+billAccountFundingFields()+billPayFields()+plannerStyleFields(),'Save new bill')+'</div>'+checkedBillSection('Unpaid bills',unpaidBillsView)+checkedBillSection('Paid bills',paidBillsView);if(moneySection==='Savings')return back+savingsView()+familySavingsGoalsView();if(moneySection==='Achievements')return back+achievements();if(moneySection==='Debt')return back+debtView();if(moneySection==='Spending')return back+'<h2>Spending</h2>'+manualAccountsView();return moneyOverview()}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-moneysection]');if(b){page='Money';debtPayReturn=false;if(b.dataset.moneysection==='Suggestions'){suggestionsFrom=b.dataset.suggestionsFrom||'Overview';suggestionMode=suggestionsFrom==='Bills'?'priority':'split'}moneySection=b.dataset.moneysection;render();window.scrollTo(0,0)}if(e.target.closest('[data-page="Money"]')){moneySection='Overview';render()}if(e.target.closest('[data-pickcheck]')){selectedCheck=Number(e.target.closest('[data-pickcheck]').dataset.pickcheck);moneySection='Plan';render();window.scrollTo(0,0)}});
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-open-debt-bill]');
@@ -3114,7 +3130,7 @@ function fixedPayoffBill(b){
 }
 function payoffCycles(b){
   return s.bills.filter(x=>x.payoffGroup===b.payoffGroup&&!x.removed&&!x.statementSuperseded)
-    .sort((a,z)=>a.date.localeCompare(z.date));
+    .sort(savedBillDateOrder);
 }
 function fixedPayoffPaymentCents(b){
   const raw=Math.round(b.amount*100);
