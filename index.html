@@ -747,7 +747,7 @@ function peachImportView(){
     '<label>Paste import text<textarea id="peach-import-paste" rows="4" maxlength="256000" spellcheck="false" autocomplete="off"></textarea></label>'+
     '<button type="button" id="peach-import-review-paste">Review pasted entries</button>'+
     '<details><summary>Use a file instead</summary>'+
-    '<label>Peach import file <input id="peach-import-file" type="file" accept=".json,application/json"></label></details>'+
+    '<label>Peach import file <input id="peach-import-file" type="file" accept=".json,.csv,application/json,text/csv"></label></details>'+
     '<div id="peach-import-preview"></div></details>'+
     '<p role="status" id="peach-import-notice" '+(peachImportNotice?'':'hidden')+'>'+esc(peachImportNotice)+'</p>';
 }
@@ -5764,11 +5764,48 @@ function roomInlineTools(room,roomKey,entries){
 let peachRoomImport=null;
 function peachRoomImportView(){
   return '<details class="item" id="peach-rooms-import"><summary>Import room checklists</summary>'+
-    '<p>Add rooms and chores from a Peach room checklist file. This does not assign chores, replace existing entries, or change any other app data.</p>'+
+    '<p>Add from an existing chart saved as CSV or a Peach JSON file. For CSV, use one chore per row with Room and Chore columns. Frequency and Minutes are optional. This saves a checklist, not assignments or dates.</p>'+
     '<p>New to Peach? Start with editable room basics instead of typing them in.</p>'+
     form('preview-starter-rooms','','Preview starter chores')+
-    '<form data-action="preview-room-import"><label>Room checklist file<input type="file" name="checklist" accept=".json,application/json" required></label><button>Preview rooms</button></form>'+
+    '<form data-action="preview-room-import"><label>Room checklist file<input type="file" name="checklist" accept=".json,.csv,application/json,text/csv" required></label><button>Preview rooms</button></form>'+
     '<div id="peach-rooms-import-result" aria-live="polite"></div></details>';
+}
+function peachRoomCsv(text){
+  text=text.replace(/^\uFEFF/,'');
+  const rows=[];
+  let row=[],value='',quoted=false,closed=false;
+  const push=()=>{row.push(value.trim());value='';closed=false;};
+  const finish=()=>{push();if(row.some(Boolean))rows.push(row);row=[];};
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(quoted){
+      if(c==='"'){
+        if(text[i+1]==='"'){value+='"';i++;}
+        else{quoted=false;closed=true;}
+      }else value+=c;
+    }else if(c===',')push();
+    else if(c==='\r'||c==='\n'){if(c==='\r'&&text[i+1]==='\n')i++;finish();}
+    else if(closed){
+      if(!/\s/.test(c))throw Error('Check the quotes in your CSV and try again.');
+    }else if(!value.trim()&&c==='"'){value='';quoted=true;}
+    else if(c==='"')throw Error('Check the quotes in your CSV and try again.');
+    else value+=c;
+  }
+  if(quoted)throw Error('Check the quotes in your CSV and try again.');
+  finish();
+  const header=rows.shift()?.map(v=>v.toLowerCase().replace(/[_-]/g,' ').replace(/\s+/g,' '))||[];
+  const col=(...names)=>header.findIndex(v=>names.includes(v));
+  const roomCol=col('room','area'),choreCol=col('chore','task','chore name','task name');
+  const freqCol=col('frequency','repeat'),minCol=col('minutes','estimate minutes','estimated minutes');
+  if(roomCol<0||choreCol<0||!rows.length)throw Error('Use a CSV with Room and Chore column headings and at least one chore.');
+  const rooms=new Map();
+  rows.forEach((cells,i)=>{
+    const room=cells[roomCol],name=cells[choreCol];
+    if(!room||!name||cells.length>header.length)throw Error('Check CSV row '+(i+2)+': each chore needs a room and chore name.');
+    if(!rooms.has(room))rooms.set(room,{room,chores:[]});
+    rooms.get(room).chores.push({name,frequency:cells[freqCol]?.toLowerCase(),minutes:cells[minCol]});
+  });
+  return {kind:'peach-room-checklists-v1',rooms:[...rooms.values()]};
 }
 function peachPlanRoomImport(data, choices){
   if(!data||data.kind!=='peach-room-checklists-v1'||!Array.isArray(data.rooms)||!data.rooms.length||data.rooms.length>60)
@@ -5819,13 +5856,17 @@ async function previewPeachRoomImport(file,useStarter=false){
   peachRoomImport=null;
   out.textContent='Reading room checklist…';
   try{
-    if(!useStarter&&(!file||file.size>100000))throw Error('Choose a Peach room checklist file under 100 KB.');
-    const data=useStarter?{kind:'peach-room-checklists-v1',rooms:peachStarterRooms}:JSON.parse(await file.text());
+    if(!useStarter&&(!file||file.size>100000))throw Error('Choose a CSV or Peach JSON room checklist under 100 KB.');
+    const source=useStarter?'':await file.text();
+    const data=useStarter?{kind:'peach-room-checklists-v1',rooms:peachStarterRooms}:
+      /\.csv$/i.test(file.name)||file.type==='text/csv'?peachRoomCsv(source):JSON.parse(source.replace(/^\uFEFF/,''));
+
     const plan=peachPlanRoomImport(data,roomChoreChoices(true));
     if(!out.isConnected)return;
     peachRoomImport={additions:plan.additions,saved:localStorage.getItem('peach-web-test')};
     out.innerHTML='<p><strong>'+plan.additions.length+' new chores in '+plan.counts.size+' rooms.</strong> '+plan.skipped+' already in your checklist. Nothing has been saved.</p>'+
-      '<ul>'+[...plan.counts].map(([room,count])=>'<li>'+esc(room)+' · '+count+'</li>').join('')+'</ul>'+
+      [...plan.counts].map(([room,count])=>'<details><summary>'+esc(room)+' · '+count+'</summary><ul>'+
+        plan.additions.filter(task=>task.room===room).map(task=>'<li>'+esc([task.name,task.importFrequency,choreEstimateLabel(task.estimateMinutes)].filter(Boolean).join(' · '))+'</li>').join('')+'</ul></details>').join('')+
       (plan.additions.length?form('confirm-room-import','','Add new rooms and chores'):'');
   }catch(error){if(out.isConnected)out.textContent=error instanceof SyntaxError?'This is not a readable Peach room checklist file.':error.message;}
 }
@@ -5844,6 +5885,7 @@ function confirmPeachRoomImport(){
     localStorage.setItem('peach-web-test',JSON.stringify(next));
     s.roomChores=next.roomChores;
     showPhoneOnlyChores=true;
+    roomCatalogOpen=true;
     render();
     const box=$('peach-rooms-import');
     if(box)box.open=true;
@@ -6075,6 +6117,7 @@ document.addEventListener('click',event=>{
   const period=button.dataset.chorePeriod;
   if(!choreViewPeriods.includes(period))return;
   s.choreChartPeriod=period;
+  roomCatalogOpen=false;
   save();
   document.querySelector('[data-chore-period="'+period+'"]')?.focus({preventScroll:true});
 });
@@ -6380,9 +6423,19 @@ function saveEditedChoreSchedule(index,fields){
   materializeChoreRotations([start]);
   save();
 }
+function choreRepeatFrequency(item,rules=s.choreRotations||[]){
+  return item.repeatFrequency||(item.rotationId?rules.find(r=>r.id===item.rotationId)?.frequency:'')||'';
+}
+function choreInScheduleView(row,period,range,rules){
+  const {item,kind}=row;
+  if(!item.date||item.date<range.from||item.date>range.to)return false;
+  const frequency=kind==='meal'?'':choreRepeatFrequency(item,rules);
+  const bucket=frequency==='Weekly'||frequency==='Monthly'?frequency:!frequency&&kind==='chore'&&item.pickedFirst?'Weekly':'Daily';
+  return bucket===period;
+}
 function choreChartTask({item,index,kind,former}){
   if(kind==='meal')return cookingChoreCard(item,index,true);
-  const frequency=item.repeatFrequency||(item.rotationId?(s.choreRotations||[]).find(r=>r.id===item.rotationId)?.frequency:'');
+  const frequency=choreRepeatFrequency(item);
   const detail=esc([pretty(item.date),item.choreWindow,item.time?routeClock(routeClockMinutes(item.time)):'',frequency==='Choose days'?choreDayNames.filter(([day])=>item.repeatDays?.includes(day)).map(([,name])=>name.slice(0,3)).join(', '):frequency?frequency+' repeat':'',choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
   return '<article class="planner-tinted"'+plannerAccent(item)+'><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
     '> <span><strong>'+plannerItemLabel(item)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+(former&&item.person?' <small>· Completed by '+esc(item.person)+'</small>':'')+(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':'')+'</span></label>'+
@@ -6391,7 +6444,7 @@ function choreChartTask({item,index,kind,former}){
 }
 
 
-let choreChartPerson=null,chorePeopleManageOpen=false;
+let choreChartPerson=null,chorePeopleManageOpen=false,roomCatalogOpen=false;
 const formerChoresKey=Symbol('former chores');
 function choreHiddenPeople(){
   return Array.isArray(s.choreRemovedPeople)?s.choreRemovedPeople:[];
@@ -6427,7 +6480,14 @@ function chorePeoplePicker(groups,selected){
     names.map(([key,{person}])=>'<li><span>'+esc(person)+'</span><button type="button" data-chore-person-visibility="'+esc(key)+'" aria-label="'+esc((hidden.includes(key)?'Add back ':'Remove ')+person)+'">'+(hidden.includes(key)?'Add back':'Remove')+'</button></li>').join('')+'</ul>':'')+
     '</details></section>';
 }
+document.addEventListener('toggle',event=>{
+  if(event.target.isConnected&&event.target.id==='peach-room-catalog')roomCatalogOpen=event.target.open;
+},true);
 document.addEventListener('click',event=>{
+  if(event.target.closest('a[href="#room-chore-heading"]')){
+    const catalog=$('peach-room-catalog');
+    if(catalog){roomCatalogOpen=true;catalog.open=true;}
+  }
   const control=event.target.closest('[data-chore-person-visibility]');
   if(control){
     const key=control.dataset.chorePersonVisibility;
@@ -6453,14 +6513,13 @@ document.addEventListener('click',event=>{
 function choreChart(){
   const groups=new Map();
   const date=chorePickerDate||today();
-  const range=choreChartRange(date);
-  const present=range.from<=today()&&today()<=range.to;
+  const period=choreChartPeriod(),range=choreChartRange(date,period);
   for(const person of householdMembers()){
     const key=householdNameKey(person);
     if(key&&!choreHiddenPeople().includes(key)&&!groups.has(key))groups.set(key,{person,rows:[]});
   }
   for(const row of householdChoreRows()){
-    if(row.item.date&&(row.item.date<range.from||row.item.date>range.to)&&!(present&&choreIsOverdue(row.item)))continue;
+    if(!choreInScheduleView(row,period,range,s.choreRotations||[]))continue;
     const person=row.item.person?.trim()||'';
     const removed=choreHiddenPeople().includes(householdNameKey(person));
     const former=removed&&(row.item.done||row.kind==='meal');
@@ -6477,8 +6536,7 @@ function choreChart(){
   const counts=choreChartCounts(shown.flatMap(g=>g.rows));
   const progressTitle=selected===null?'Family progress':selectedName?selectedName+' · chore progress':'Unassigned chores';
   const progress='<section class="chore-progress-panel" aria-labelledby="family-chore-progress"><h4 id="family-chore-progress">'+esc(progressTitle)+'</h4>'+
-    '<p><strong>'+choreCountText(counts)+'</strong></p>'+choreProgressMeter(counts,progressTitle+' · chores completed')+
-    (present?'<p class="muted">Includes unfinished chores from earlier dates.</p>':'')+'</section>';
+    '<p><strong>'+choreCountText(counts)+'</strong></p>'+choreProgressMeter(counts,progressTitle+' · chores completed')+'</section>';
   return '<h2 id="family-chore-lists">Family chore chart</h2>'+chorePeoplePicker(groups,selected)+'<p><a href="#room-chore-heading">Pick or assign room chores</a> · <a href="#chore-rotations">Manage repeating chores</a></p>'+choreChartControls(date,range)+'<section id="peach-filtered-chores" aria-label="'+esc(selectedName?selectedName+'’s chores':selected===null?'Everyone’s chores':'Unassigned chores')+'">'+progress+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
     form('chore-chart',choreFields({date,person:selectedName}),'Save chore')+'</details>'+
     (groups.size?'':'<p>No chores scheduled in this view.</p>')+
@@ -6498,7 +6556,9 @@ function choreChart(){
               .map(choreChartTask).join('')+'</div></section>';
         }).join('')+'</div></section>';
     }).join('')+
-    '</section>'+choreGoalsView(true)+choreActivityView(true)+choreRotationView()+roomChoreChecklist()+choreRoomCustomizer();
+    '</section>'+choreGoalsView(true)+choreActivityView(true)+choreRotationView()+
+    '<details id="peach-room-catalog" class="item" '+(roomCatalogOpen?'open':'')+'><summary>Room checklists · Pick or assign</summary>'+
+    roomChoreChecklist()+choreRoomCustomizer()+'</details>';
 }
 const mealSlots=['Breakfast','Lunch','Dinner','Snack'];
 let mealViewDate='';
