@@ -5415,7 +5415,8 @@ function materializeChoreRotations(dates){
     for(const date of dates){
       const index=rotationOccurrence(rule,date),key=rule.id+'|'+date,slot=choice.id+'|'+date;
       if(index===null||instances.has(key)||rule.skipDates?.includes(date)||(choice.id&&booked.has(slot)))continue;
-      const nextPerson=rule.people[index%rule.people.length];
+      const turn=rule.turnPeriod==='week'?Math.floor((Date.parse(choreWeek(date).from)-Date.parse(choreWeek(rule.start).from))/604800000):index;
+      const nextPerson=rule.people[turn%rule.people.length];
       s.chores.push({name:choice.name,room:choice.room,roomChoreId:choice.id,person:choreHiddenPeople().includes(householdNameKey(nextPerson||''))?'':nextPerson,
         date,time:choice.time||'',choreWindow:rule.choreWindow||choice.choreWindow||'',accent:choice.accent,emoji:choice.emoji,done:false,rotationId:rule.id,rotationDate:date,repeatFrequency:rule.frequency,repeatDays:rule.repeatDays,rewardCents:rule.rewardCents??choice.rewardCents??0,
         estimateMinutes:rule.estimateMinutes??choice.estimateMinutes??null,estimateFromTemplate:rule.estimateMinutes==null,
@@ -5609,19 +5610,21 @@ function rememberRoomPick(person,date,checked,first,schedule=roomPickDraft(perso
 }
 let roomChecklistEditFocus='';
 function roomPickScheduleFields(choice,pref){
-  const id=esc(choice.id),name=esc(choice.name),window=pref?.window||'',days=pref?.days||[];
+  const id=esc(choice.id),name=esc(choice.name),window=pref?.window||'',days=pref?.days||[],next=esc(pref?.next||'');
   return '<div class="room-pick-schedule"><select aria-label="Time of day for '+name+'" form="peach-room-assignment" data-room-schedule="'+id+'" name="roomWindow:'+id+'">'+
     [['','Anytime'],['AM','AM'],['PM','PM']].map(([key,label])=>'<option value="'+key+'" '+(window===key?'selected':'')+'>'+label+'</option>').join('')+'</select>'+
     '<details '+(days.length?'open':'')+'><summary>Days'+(days.length?' ('+days.length+')':'')+'</summary><small>Repeat on these days each week. Leave blank to use the date and repeat setting below.</small>'+
-    '<div class="room-pick-days">'+choreDayNames.map(([day,label])=>'<label><input type="checkbox" form="peach-room-assignment" data-room-schedule="'+id+'" aria-label="'+label+' for '+name+'" name="roomDay:'+id+':'+day+'" '+(days.includes(day)?'checked':'')+'> '+label.slice(0,3)+'</label>').join('')+'</div></details></div>';
+    '<div class="room-pick-days">'+choreDayNames.map(([day,label])=>'<label><input type="checkbox" form="peach-room-assignment" data-room-schedule="'+id+'" aria-label="'+label+' for '+name+'" name="roomDay:'+id+':'+day+'" '+(days.includes(day)?'checked':'')+'> '+label.slice(0,3)+'</label>').join('')+'</div>'+
+    '<label class="room-turn-next">Rotate weekly (optional)<textarea rows="2" maxlength="800" form="peach-room-assignment" data-room-schedule="'+id+'" name="roomNext:'+id+'" placeholder="Next people, one per line">'+next+'</textarea></label><small>Starts with the person selected above, then changes person each week.</small></details></div>';
 }
 function roomAssignmentSpec(fields,id,repeat,picked){
   const days=picked?[]:choreDayNames.filter(([day])=>fields['roomDay:'+id+':'+day]==='on').map(([day])=>day);
-  const frequency=days.length?'Choose days':repeat;
+  const next=picked?'':String(fields['roomNext:'+id]||'').trim();
+  const frequency=days.length?'Choose days':next?'Weekly':repeat;
   const date=new Date(fields.date+'T12:00:00Z');
   if(days.length)while(!days.includes(date.getUTCDay()))date.setUTCDate(date.getUTCDate()+1);
   const value=fields['roomWindow:'+id];
-  return {date:date.toISOString().slice(0,10),days,frequency,window:['AM','PM'].includes(value)?value:''};
+  return {date:date.toISOString().slice(0,10),days,frequency,next,window:['AM','PM'].includes(value)?value:''};
 }
 document.addEventListener('change',event=>{
   const field=event.target,id=field.dataset?.roomSchedule,formEl=field.form;
@@ -5630,7 +5633,7 @@ document.addEventListener('change',event=>{
   if(!person.value||!date.value)return;
   const draft=roomPickDraft(person.value,date.value),f=Object.fromEntries(new FormData(formEl));
   const entry=roomAssignmentSpec({...f,date:date.value},id,'',false);
-  rememberRoomPick(person.value,date.value,draft.checked,draft.first,{...draft.schedule,[id]:{window:entry.window,days:entry.days}});
+  rememberRoomPick(person.value,date.value,draft.checked,draft.first,{...draft.schedule,[id]:{window:entry.window,days:entry.days,next:entry.next}});
   try{localStorage.setItem('peach-web-test',JSON.stringify(s));}catch{warning='Storage unavailable. Changes may be lost.';}
 });
 
@@ -5715,6 +5718,12 @@ function assignRoomChores(fields,selected,picked=false){
   if(choices.some(choice=>{const spec=schedules.get(choice.id);return spec.frequency&&(s.choreRotations||[]).some(rule=>(rule.choice===choice.id||rule.custom?.id===choice.id)&&(!rule.end||rule.end>=spec.date));}))
     return alert('One of these chores already has a repeating schedule. Edit its current schedule instead.');
   const person=assignmentPersonChoices().find(name=>householdNameKey(name)===householdNameKey(enteredName))||enteredName;
+  const active=new Map(householdMembers().filter(n=>!choreHiddenPeople().includes(householdNameKey(n))).map(n=>[householdNameKey(n),n]));
+  for(const spec of schedules.values()){
+    const next=spec.next?spec.next.split(/\r?\n/).map(n=>n.trim()).filter(Boolean).map(n=>active.get(householdNameKey(n))):[];
+    spec.people=[person,...next];
+    if(next.length>9||next.some(n=>!n)||new Set(spec.people).size!==spec.people.length)return alert('For weekly rotation, enter different names already in Family members, one per line. Don’t repeat the person selected above.');
+  }
   const away=[...new Set([...schedules.values()].map(spec=>spec.date))].filter(date=>calendarPersonAway(person,date));
   if(away.length&&!confirm(person+' is marked unavailable on '+away.map(pretty).join(', ')+'. Assign anyway?'))return false;
   if(!householdMembers().includes(person))s.familyMembers=[...householdMembers(),person];
@@ -5722,7 +5731,7 @@ function assignRoomChores(fields,selected,picked=false){
     const spec=schedules.get(choice.id);let rule;
     if(spec.frequency){
       s.choreRotations??=[];
-      rule={id:crypto.randomUUID(),choice:choice.id,start:spec.date,frequency:spec.frequency,repeatDays:spec.days,choreWindow:spec.window,people:[person],estimateMinutes:null,rewardText:''};
+      rule={id:crypto.randomUUID(),choice:choice.id,start:spec.date,frequency:spec.frequency,repeatDays:spec.days,choreWindow:spec.window,turnPeriod:spec.people.length>1?'week':'occurrence',people:spec.people,estimateMinutes:null,rewardText:''};
       s.choreRotations.push(rule);
     }
     const item={name:choice.name,room:choice.room,roomChoreId:choice.id,person,date:spec.date,time:'',choreWindow:spec.window,done:false,
@@ -6115,7 +6124,7 @@ function choreScheduleEditor(item,index){
     '</select></label><fieldset class="chore-weekdays" '+(mode==='Choose days'?'':'hidden')+'><legend>Repeat on</legend><button type="button" data-chore-weekdays>Weekdays</button><div>'+
     choreDayNames.map(([id,label])=>'<label><input type="checkbox" name="repeatDay'+id+'" aria-label="'+label+'" '+(days.includes(id)?'checked':'')+'> '+label.slice(0,3)+'</label>').join('')+
     '</div></fieldset>'+assignmentPersonField(mode!=='Just once'&&rule?.people?.length===1?rule.people[0]:item.person||'','Assign to',false,'',true)+
-    '<details class="chore-turns" '+(mode==='Just once'?'hidden':order?'open':'')+'><summary>Rotate who does it</summary><label>People in turn order<textarea name="rotationPeople" rows="3" maxlength="800" placeholder="One family member per line">'+esc(order)+'</textarea></label><small>Leave blank to keep one person assigned.</small></details>'+
+    '<details class="chore-turns" '+(mode==='Just once'?'hidden':order?'open':'')+'><summary>Rotate who does it</summary><label>People in turn order<textarea name="rotationPeople" rows="3" maxlength="800" placeholder="One family member per line">'+esc(order)+'</textarea></label><label>Change turns<select name="rotationPeriod"><option value="occurrence">Each scheduled chore</option><option value="week" '+(rule?.turnPeriod==='week'?'selected':'')+'>Each week</option></select></label><small>Leave the names blank to keep one person assigned.</small></details>'+
     '<label>Apply starting<input name="date" type="date" min="'+esc(min)+'" value="'+esc(min)+'" required></label></div>',
     'Save schedule')+'</details>';
 }
@@ -6155,7 +6164,7 @@ function saveEditedChoreSchedule(index,fields){
     save();return;
   }
   const {name,room,time,choreWindow,accent,emoji,rewardCents,estimateMinutes,rewardText,roomChoreId}=item;
-  const id=crypto.randomUUID(),rule={id,scheduleRoot:root,start,frequency:mode,repeatDays:days,skipDates,people,custom:{id:roomChoreId,name,room,time,choreWindow,accent,emoji},rewardCents,estimateMinutes,rewardText};
+  const id=crypto.randomUUID(),rule={id,scheduleRoot:root,start,frequency:mode,repeatDays:days,skipDates,people,turnPeriod:fields.rotationPeriod==='week'?'week':'occurrence',custom:{id:roomChoreId,name,room,time,choreWindow,accent,emoji},rewardCents,estimateMinutes,rewardText};
   (s.choreRotations??=[]).push(rule);
   if(!item.done&&item.date>=split){
     if(skipDates.includes(start))item.rotationSuperseded=true;
