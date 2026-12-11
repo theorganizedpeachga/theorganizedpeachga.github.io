@@ -263,7 +263,6 @@ function homeBillsDeposits(){
     (checks.length?checks.map(({p})=>'<p><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+' · <strong>'+money(p.actual??p.expected)+'</strong> '+(p.actual==null?'expected':'recorded')+'</p>').join(''):'<p>No paychecks entered for this week.</p>')+
     '<div class="grid">'+tile('Total take-home',x.checks?money(x.total):'Not entered')+billTile+tile('Savings set aside',money(x.savings))+
     tile(x.remaining<0?'Short after set-asides':'Remaining after set-asides',x.checks?money(Math.abs(x.remaining)):'Not entered')+'</div>'+
-    homeSavedBillPlans()+
     (x.house?'<p>Also set aside for House: '+money(x.house)+'</p>':'')+
     (x.override?'<small>Remaining uses your Spending override.</small>':'')+
     (deposits.length?'<details><summary>Bills account deposits</summary>'+deposits.map(depositRow).join('')+'<small>Peach doesn’t check your bank.</small></details>':'')+'</section>';
@@ -559,6 +558,7 @@ function todayAtAGlance(){
   };
   return '<section aria-labelledby="today-glance"><h2 id="today-glance">Today at a glance</h2><div class="glance-grid">'+
     group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),'No unpaid bills due this payday week')+
+    homeSavedBillPlans(date)+
     (earlier.length?group('pastBills','Past due from earlier weeks',earlier,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),''):'')+
     group('care','Past-due care reminders',care,item=>row(item,'data-page="Care"',
       [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No past-due care reminders')+
