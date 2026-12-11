@@ -25,6 +25,8 @@
 .peach-search-results button{display:block;width:100%;margin:5px 0;text-align:left;background:white;overflow-wrap:anywhere}
 .peach-search-results small{display:block;font-weight:400;margin-top:2px}
 
+
+.peach-shortfall{display:block;margin-top:5px;padding:4px 6px;border-radius:6px;background:#ffe5e8;color:#831331;font-weight:800;overflow-wrap:anywhere}
 </style><header><h1>🍑 The Organized Peach</h1>Pretty planning. Simplified living.</header><details class="peach-global-search" id="peach-search"><summary>⌕ Search Peach</summary><label for="peach-search-input">Search by name, person, or date</label><input id="peach-search-input" type="search" placeholder="A bill, appointment, or family member" autocomplete="off" maxlength="100"><div id="peach-search-status" class="muted" role="status">Type to search your saved planner.</div><div id="peach-search-results" class="peach-search-results"></div></details><main id="main"></main><nav id="nav"></nav><style>.billactions{flex-wrap:wrap}.bill-pay-link{display:inline-flex;align-items:center;min-height:44px;padding:9px 12px;border:1px solid #dfbdd0;border-radius:10px;background:#fff6fb;color:#49273a;font-weight:700;text-decoration:none}.bill-pay-link:focus-visible{outline:2px solid #67334d;outline-offset:2px}.bill-pay-host{display:block;overflow-wrap:anywhere;margin-top:6px}.bill-pay-fields{margin:10px 0;padding:10px 12px;border:1px solid #eedbe4;border-radius:12px}.bill-pay-fields legend{font-weight:700}.bill-pay-fields small{display:block;margin:6px 0}</style><style>.meal-week{display:grid;gap:10px;margin:14px 0}.meal-day{border:1px solid #eadbd4;border-radius:14px;padding:10px 12px;background:#fffdfb;min-width:0}.meal-day h3{margin:0 0 5px;font-size:1rem;color:#603d4e}.meal-card{margin:7px 0}.meal-card p,.meal-recipe p{margin:6px 0}.meal-lines{white-space:pre-wrap;overflow-wrap:anywhere}.meal-recipe{margin:7px 0}.meal-recipe summary{font-weight:650}.meal-recipe ol,.meal-recipe ul{margin:6px 0;padding-inline-start:23px}.meal-recipe li{margin:3px 0;overflow-wrap:anywhere}.meal-cook-row{padding:9px 0;border-top:1px solid #eadbd4}.meal-shop-links{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.meal-shop-links a{display:inline-flex;align-items:center;min-height:44px;padding:7px 12px;border-radius:10px;border:1px solid #dfbdd0;background:#fff6fb;color:#49273a;text-decoration:none;font-weight:650}.meal-shop-links a:focus-visible{outline:2px solid #67334d;outline-offset:2px}</style><style>
 .calcell.has-availability{position:relative;isolation:isolate;padding-bottom:.72rem}
 .calcell .cal-availability-bg{position:absolute;inset:0;display:flex;overflow:hidden;border-radius:inherit;z-index:-1;pointer-events:none}
@@ -2745,7 +2747,7 @@ function manualAccountCard(key,label,emoji,color,entry){
     '<strong>'+esc(shown)+'</strong>'+
     (exists&&schedulePhotoValidDate(entry.date)?small('Bank balance as of '+pretty(entry.date)):'')+
     (spendingPlan?small((exists?money(Math.abs(spending.total))+' ':'')+(spending.total<0?'short in this week’s plan':'Planned into Spending this week')):'')+
-    (bills?.topUp?small('Top-up needed: '+money(bills.topUp/100)):'')+'</button>';
+    (key==='bills'?(bills?.topUp?'<span class="peach-shortfall">Add '+esc(money(bills.topUp/100))+' · by '+esc(pretty(bills.firstShort))+'</span>':bills?small('Projected after bills: '+money(bills.end/100)):small('Update today’s balance to check for a shortage')):'')+'</button>';
 }
 function manualAccountBalanceForm(key,label,entry){
   return form('account-card-balance:'+key,'<label>'+esc(label)+' balance ($)<input name="amount" inputmode="decimal" maxlength="18" value="'+
@@ -2792,35 +2794,63 @@ function paidFromAccount(b){
 function billAccountFundingFields(b={}){
   return '<label>Pay from<select name="payFrom">'+manualAccounts.map(([key,label])=>'<option value="'+key+'" '+(paidFromAccount(b)===key?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label>';
 }
-function billAccountProjection(balance,day){
+function billAccountObligations(day,last){
+  const buckets=new Map();
+  for(const row of homeBillRows(day)){
+    const b=s.bills[row.index];
+    if(!b||paidFromAccount(b)!=='bills')continue;
+    if(!buckets.has(row.index))buckets.set(row.index,[]);
+    buckets.get(row.index).push(row);
+  }
+  const out=[];
+  const push=(date,cents,name)=>{if(cents>0&&date<=last)out.push({date,cents,name});};
+  for(const [index,bills] of buckets){
+    const b=s.bills[index],plan=effectiveBillPlan(b);
+    const arranged=bills.filter(r=>r.arranged).reduce((sum,r)=>sum+Math.round(r.balance*100),0);
+    let planned=plan.date>=day&&plan.date<=last&&(!plan.auto||b.recurringPlanRule)?Math.max(0,plan.cents-arranged):0;
+    for(const row of bills){
+      const cents=Math.round(row.balance*100),due=row.date&&row.date>day?row.date:day;
+      if(row.arranged){push(due,cents,row.name);continue;}
+      const applied=Math.min(cents,planned);planned-=applied;
+      if(applied){
+        const plannedDate=row.reportedOlder||row.date<day?plan.date:plan.date<due?plan.date:due;
+        push(plannedDate,applied,row.name);
+      }
+      push(due,cents-applied,row.name);
+    }
+  }
+  return out;
+}
+function billAccountProjection(balance,day,last){
   if(!Number.isSafeInteger(balance?.cents)||balance.date!==day)return null;
-  const start=new Date(day+'T12:00:00'),end=new Date(start);end.setDate(end.getDate()+6);
-  const last=dateKey(end),byDay=new Map();
+  if(!last){const end=new Date(day+'T12:00:00');end.setDate(end.getDate()+6);last=dateKey(end);}
+  const byDay=new Map();
   const rowFor=date=>{if(!byDay.has(date))byDay.set(date,{date,incoming:0,outgoing:0,names:[]});return byDay.get(date);};
   for(const x of billDepositForecast(day,last)){
     if(!x.received)rowFor(x.p.date).incoming+=Math.round(Number(x.expected||0)*100);
   }
-  for(const b of activePlannerItems(s.bills)){
-    const owed=Math.max(0,Math.round((b.amount-paid(b))*100));
-    if(!owed||!b.date||b.date>last||paidFromAccount(b)!=='bills')continue;
-    const row=rowFor(b.date<day?day:b.date);row.outgoing+=owed;row.names.push(b.name);
+  for(const bill of billAccountObligations(day,last)){
+    const row=rowFor(bill.date);row.outgoing+=bill.cents;if(!row.names.includes(bill.name))row.names.push(bill.name);
   }
-  let running=balance.cents,min=running,lowestDate=day;
+  let running=balance.cents,min=running,netMin=running,lowestDate=day,firstShort=running<0?day:null;
   const rows=[...byDay.values()].sort((a,b)=>a.date.localeCompare(b.date));
   for(const row of rows){
-    running+=row.incoming-row.outgoing;row.after=running;
-    if(running<min){min=running;lowestDate=row.date;}
+    const beforeDeposit=running-row.outgoing;
+    if(beforeDeposit<0&&!firstShort)firstShort=row.date;
+    if(beforeDeposit<min){min=beforeDeposit;lowestDate=row.date;}
+    running=beforeDeposit+row.incoming;row.after=running;
+    netMin=Math.min(netMin,running);
   }
-  return {last,rows,end:running,topUp:Math.max(0,-min),lowestDate};
+  return {last,rows,end:running,topUp:Math.max(0,-min),netTopUp:Math.max(0,-netMin),firstShort,lowestDate};
 }
 function billAccountProjectionView(balance){
   const day=today(),x=billAccountProjection(balance,day);
   if(!x)return '<h4>Will this account go negative?</h4><p>Enter today’s actual Bill account balance below to see how much you may need to add.</p>';
   return '<h4>Will this account go negative?</h4><p>Next seven days · '+pretty(day)+' – '+pretty(x.last)+'</p><div class="grid">'+
-    tile(x.topUp?'Add to cover bills':'No top-up needed',money(x.topUp/100))+
+    (x.topUp?'<div class="tile"><span class="peach-shortfall">Add '+esc(money(x.topUp/100))+' to cover bills</span></div>':tile('No top-up projected',money(0)))+
     tile('Projected ending balance',money(x.end/100))+'</div>'+
-    (x.topUp?'<p>Lowest projected point: '+pretty(x.lowestDate)+'.</p>':'')+
-    '<small>Estimate from today’s recorded balance, unreceived scheduled deposits, and unpaid bills assigned to this account. If a bill debits before a same-day deposit clears, you may need money sooner.</small>'+
+    (x.topUp?'<p>First possible shortfall: '+pretty(x.firstShort)+'.</p>':'')+
+    '<small>Estimate from today’s bank balance, unpaid bills and plans assigned to Bills, and scheduled deposits not marked received. To allow for clearing order, the top-up assumes bills can debit before a same-day deposit. Enter a balance that includes deposits already received.</small>'+
     (x.rows.length?'<details><summary>See the day-by-day estimate</summary>'+x.rows.map(row=>'<p><strong>'+pretty(row.date)+'</strong> · Deposits '+money(row.incoming/100)+' · Bills '+money(row.outgoing/100)+' · After '+money(row.after/100)+(row.names.length?'<br>'+esc(row.names.join(', ')):'')+'</p>').join('')+'</details>':'');
 }
 function billAccountEditor(balance){
