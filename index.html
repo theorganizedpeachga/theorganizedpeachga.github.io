@@ -185,20 +185,26 @@ function homeWeekBounds(day){
   const start=new Date(end);start.setDate(start.getDate()-6);
   return {lo:dateKey(start),hi:dateKey(end)};
 }
-function homeBillRows(){
+function homeBillRows(day=today()){
   return indexedPlannerItems(s.bills).filter(({item})=>item.date)
-    .flatMap(({item,index})=>{const p=billArrangementParts(item);return [
-      ...(p.plain>0?[{...item,index,balance:p.plain/100}]:[]),
-      ...(p.scheduled>0?[{...item,index,originalDate:item.date,date:item.paymentArrangement.date,balance:p.scheduled/100,arranged:true}]:[])];})
-    .filter(item=>item.balance>0).sort((a,b)=>a.date.localeCompare(b.date));
+    .flatMap(({item,index})=>{
+      const p=billArrangementParts(item),manual=item.date>=day&&billPastDueCents(item,day)>0;
+      const older=manual?Math.max(0,billPastDueCents(item,day)-p.scheduled):0;
+      const upcoming=p.plain-older;
+      return [
+        ...(older>0?[{...item,index,balance:older/100,date:'',reportedOlder:true}]:[]),
+        ...(upcoming>0?[{...item,index,balance:upcoming/100}]:[]),
+        ...(p.scheduled>0?[{...item,index,originalDate:manual?'':item.date,date:item.paymentArrangement.date,balance:p.scheduled/100,arranged:true}]:[])
+      ];
+    }).filter(item=>item.balance>0).sort((a,b)=>a.date.localeCompare(b.date));
 }
 function homeUnpaidBillsThisWeek(day=today()){
   const {lo,hi}=homeWeekBounds(day);
-  return homeBillRows().filter(b=>b.date>=lo&&b.date<=hi);
+  return homeBillRows(day).filter(b=>!b.reportedOlder&&b.date>=lo&&b.date<=hi);
 }
 function homeEarlierUnpaidBills(day=today()){
   const {lo}=homeWeekBounds(day);
-  return homeBillRows().filter(b=>b.date<lo);
+  return homeBillRows(day).filter(b=>b.reportedOlder||b.date<lo);
 }
 function homeWeekCaption(day=today()){
   const {lo,hi}=homeWeekBounds(day);
@@ -545,7 +551,7 @@ function todayAtAGlance(){
   const bills=homeUnpaidBillsThisWeek(date),earlier=homeEarlierUnpaidBills(date);
   const care=activePlannerItems(s.care).filter(item=>!item.done&&item.date&&item.date<date&&!rxReminderPaused(item)).sort((a,b)=>a.date.localeCompare(b.date));
   const when=item=>item.date===date?'Today':item.date&&item.date<date?'Overdue · '+pretty(item.date):pretty(item.date);
-  const billWhen=bill=>bill.arranged?(bill.date<date?'Arrangement past due · ':'Arranged for ')+pretty(bill.date)+' · Originally due '+pretty(bill.originalDate):when(bill)+(bill.paymentArrangement&&!bill.paymentArrangement.date?' · Arrangement noted, no date':'');
+  const billWhen=bill=>bill.arranged?(bill.date<date?'Arrangement past due · ':'Arranged for ')+pretty(bill.date)+(bill.originalDate?' · Originally due '+pretty(bill.originalDate):''):bill.reportedOlder?'Past due balance':when(bill)+(bill.paymentArrangement&&!bill.paymentArrangement.date?' · Arrangement noted, no date':'');
   const row=(item,action,detail,amount='')=>'<button class="billrow glance-row planner-tinted"'+plannerAccent(item)+' '+action+'><span><strong>'+
     plannerItemLabel(item)+'</strong><small>'+esc(detail)+'</small></span>'+(amount?'<span>'+esc(amount)+'</span>':'')+'</button>';
   const group=(key,label,items,draw,empty,extra='')=>{
@@ -1122,12 +1128,44 @@ document.addEventListener('submit',event=>{
   try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}catch{return alert('The arrangement wasn’t saved. Try again.');}
   s=pending;billArrangementNotice={index,notice:active?'✓ Arrangement saved.':'✓ Arrangement cleared.'};render();
 });
+function billPastDueCents(b,day=today()){
+  const recorded=Math.round(paid(b)*100),remaining=Math.max(0,Math.round(b.amount*100)-recorded);
+  if(b.date&&b.date<day)return remaining;
+  const split=b.reportedPastDue;
+  if(!Number.isSafeInteger(split?.cents)||split.cents<0||!Number.isSafeInteger(split.paidBaseline))return 0;
+  return Math.min(remaining,Math.max(0,split.cents-(recorded-split.paidBaseline)));
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-edit-past-due]');
+  if(!button)return;
+  const index=Number(button.dataset.editPastDue),b=s.bills[index];
+  if(!b||b.removed)return;
+  const existing=$('past-due-edit-'+index);if(existing){existing.remove();return;}
+  const node=document.createElement('div');node.id='past-due-edit-'+index;
+  const maximum=Math.max(0,Math.round(b.amount*100)-Math.round(paid(b)*100));
+  node.innerHTML=form('pastdue-portion:'+index,
+    '<label>Past due included in this bill ($)<input name="amount" type="number" inputmode="decimal" min="0" max="'+(maximum/100).toFixed(2)+'" step=".01" required value="'+(billPastDueCents(b)/100).toFixed(2)+'"></label>'+
+    '<p class="muted">Enter only the overdue part of the balance, not an extra charge. Peach applies later recorded payments to this part first for its display. You can update it to match your statement.</p>','Save past-due amount');
+  button.closest('.billthree').after(node);node.querySelector('input')?.focus();
+});
+document.addEventListener('submit',event=>{
+  const form=event.target,action=form.dataset?.action||'';
+  if(!action.startsWith('pastdue-portion:'))return;
+  event.preventDefault();event.stopImmediatePropagation();
+  const index=Number(action.split(':')[1]),b=s.bills[index],raw=form.elements.amount.value,n=Math.round(Number(raw)*100);
+  if(!b||b.removed)return;
+  const baseline=Math.round(paid(b)*100),remaining=Math.max(0,Math.round(b.amount*100)-baseline);
+  if(!raw||!Number.isSafeInteger(n)||n<0||n>remaining)return alert('Enter a past-due amount no greater than the remaining balance.');
+  const pending={...s,bills:s.bills.map((item,i)=>i===index?{...item,reportedPastDue:{cents:n,paidBaseline:baseline}}:item)};
+  try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}catch{return alert('The past-due amount wasn’t saved. Please try again.');}
+  s=pending;openBill=index;render();
+},true);
 function billAmountTiles(b,i,remaining,editable=true){
-  const pastDue=b.date&&b.date<today()?remaining:0;
+  const pastDue=billPastDueCents(b)/100;
   const plan=remaining>0?Math.max(0,Number(b.plan)||0):0;
   return '<div class="billthree" aria-label="Bill amounts">'+
-    tile('Current bill',money(b.amount))+
-    tile('Past due',money(pastDue))+
+    tile(b.reportedPastDue?.cents>0?'Total billed':'Current bill',money(b.amount))+
+    (editable&&remaining>0&&(!b.date||b.date>=today())?'<button type="button" class="tile" data-edit-past-due="'+i+'" aria-label="Edit past-due amount">Past due ✎<strong>'+money(pastDue)+'</strong></button>':tile('Past due',money(pastDue)))+
     (remaining>0&&editable?'<button type="button" class="tile" data-editplan="'+i+'" aria-label="Edit plan to pay">Plan to pay ✎<strong>'+money(plan)+'</strong>'+(plan>0&&schedulePhotoValidDate(b.planDate)?'<small>'+esc(pretty(b.planDate))+'</small>':'')+'</button>':tile('Plan to pay',money(plan)))+
     tile('Remaining balance',money(remaining))+'</div>';
 }
@@ -1511,7 +1549,7 @@ function nextBillCycleDate(bill){
   const date=nextDate(bill);
   return date&&(!bill.endDate||date<=bill.endDate)?date:'';
 }
-function renewBills(){let changed=false;for(let b of [...s.bills]){if(b.nextCreated||(b.removed&&b.removed!=='skipped'))continue;let date=nextBillCycleDate(b);if(!date)continue;let lead=new Date(date+'T12:00:00');lead.setDate(lead.getDate()-Number(b.remind??7));let due=lead.getFullYear()+'-'+String(lead.getMonth()+1).padStart(2,'0')+'-'+String(lead.getDate()).padStart(2,'0');if(today()>=due){b.nextCreated=true;let next={...b,uid:crypto.randomUUID(),date,plan:0,payments:[],nextCreated:false,anchor:b.anchor||Number(b.date.slice(-2))};delete next.removed;delete next.paymentArrangement;s.bills.push(next);changed=true}}if(changed){try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{}}}
+function renewBills(){let changed=false;for(let b of [...s.bills]){if(b.nextCreated||(b.removed&&b.removed!=='skipped'))continue;let date=nextBillCycleDate(b);if(!date)continue;let lead=new Date(date+'T12:00:00');lead.setDate(lead.getDate()-Number(b.remind??7));let due=lead.getFullYear()+'-'+String(lead.getMonth()+1).padStart(2,'0')+'-'+String(lead.getDate()).padStart(2,'0');if(today()>=due){b.nextCreated=true;let next={...b,uid:crypto.randomUUID(),date,plan:0,payments:[],nextCreated:false,anchor:b.anchor||Number(b.date.slice(-2))};delete next.removed;delete next.paymentArrangement;delete next.reportedPastDue;delete next.planDate;s.bills.push(next);changed=true}}if(changed){try{localStorage.setItem('peach-web-test',JSON.stringify(s))}catch{}}}
 let calDay=null,calMonth=null;
 function dateKey(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function calendarMapLinks(location){
