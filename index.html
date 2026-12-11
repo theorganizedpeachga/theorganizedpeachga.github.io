@@ -41,6 +41,9 @@
   .calcell .cal-day-count{display:inline-flex;align-items:center;justify-content:center;min-width:1.3em;max-width:100%;min-height:1.3em;padding:0 .18em;box-sizing:border-box;border-radius:999px;background:#eadbf2;color:#492754;font-size:.7rem;line-height:1.2;font-weight:800}
 }
 .cal-bill-facts{display:flex;flex-wrap:wrap;gap:.3rem .7rem;margin:.18rem 0 .3rem;font-size:.85rem}
+[data-loan-prefill]{min-width:0;max-width:100%;box-sizing:border-box}
+[data-loan-prefill] label{display:block;margin-top:.4em}
+[data-loan-prefill] input,[data-loan-prefill] textarea{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
 </style><header><h1>🍑 The Organized Peach</h1>Pretty planning. Simplified living.</header><details class="peach-global-search" id="peach-search"><summary>⌕ Search Peach</summary><label for="peach-search-input">Search by name, person, or date</label><input id="peach-search-input" type="search" placeholder="A bill, appointment, or family member" autocomplete="off" maxlength="100"><div id="peach-search-status" class="muted" role="status">Type to search your saved planner.</div><div id="peach-search-results" class="peach-search-results"></div></details><main id="main"></main><nav id="nav"></nav><style>.billactions{flex-wrap:wrap}.bill-pay-link{display:inline-flex;align-items:center;min-height:44px;padding:9px 12px;border:1px solid #dfbdd0;border-radius:10px;background:#fff6fb;color:#49273a;font-weight:700;text-decoration:none}.bill-pay-link:focus-visible{outline:2px solid #67334d;outline-offset:2px}.bill-pay-host{display:block;overflow-wrap:anywhere;margin-top:6px}.bill-pay-fields{margin:10px 0;padding:10px 12px;border:1px solid #eedbe4;border-radius:12px}.bill-pay-fields legend{font-weight:700}.bill-pay-fields small{display:block;margin:6px 0}</style><style>.meal-week{display:grid;gap:10px;margin:14px 0}.meal-day{border:1px solid #eadbd4;border-radius:14px;padding:10px 12px;background:#fffdfb;min-width:0}.meal-day h3{margin:0 0 5px;font-size:1rem;color:#603d4e}.meal-card{margin:7px 0}.meal-card p,.meal-recipe p{margin:6px 0}.meal-lines{white-space:pre-wrap;overflow-wrap:anywhere}.meal-recipe{margin:7px 0}.meal-recipe summary{font-weight:650}.meal-recipe ol,.meal-recipe ul{margin:6px 0;padding-inline-start:23px}.meal-recipe li{margin:3px 0;overflow-wrap:anywhere}.meal-cook-row{padding:9px 0;border-top:1px solid #eadbd4}.meal-shop-links{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.meal-shop-links a{display:inline-flex;align-items:center;min-height:44px;padding:7px 12px;border-radius:10px;border:1px solid #dfbdd0;background:#fff6fb;color:#49273a;text-decoration:none;font-weight:650}.meal-shop-links a:focus-visible{outline:2px solid #67334d;outline-offset:2px}</style><style>
 .calcell.has-availability{position:relative;isolation:isolate;padding-bottom:.72rem}
 .calcell .cal-availability-bg{position:absolute;inset:0;display:flex;overflow:hidden;border-radius:inherit;z-index:-1;pointer-events:none}
@@ -1641,7 +1644,8 @@ document.addEventListener('click',async event=>{
   btn.disabled=true;status.textContent='Reading the statement on this device…';
   try{
     input.disabled=true;photos.disabled=true;
-    const statement=await loanStatementImportText(files,paste.value.trim(),text=>{if(form.isConnected)status.textContent=text;});
+    const pasted=paste.value.trim(),preferPhotos=btn.dataset.loanAutoPhoto==='yes';
+    const statement=pasted&&!preferPhotos?pasted:await loanStatementImportText(files,pasted,text=>{if(form.isConnected)status.textContent=text;});
     const card=form.elements.namedItem('loan_kind')?.value==='card';
     const values=card?creditStatement(statement):parseLoanStatement(statement);block._loanTiming=loanStatementTiming(statement);
     if(!form.isConnected)return;
@@ -1668,7 +1672,17 @@ document.addEventListener('change',event=>{
   const photoMode=input.hasAttribute('data-loan-photo-file');
   const other=block?.querySelector(photoMode?'[data-loan-statement-file]':'[data-loan-photo-file]');
   if(other)other.value='';
-  if(photoMode)block?.querySelector('[data-read-loan-statement]')?.click();
+  if(photoMode){
+    const button=block?.querySelector('[data-read-loan-statement]');
+    if(button){button.dataset.loanAutoPhoto='yes';try{button.click();}finally{delete button.dataset.loanAutoPhoto;}}
+  }
+});
+document.addEventListener('input',event=>{
+  const paste=event.target.closest?.('[data-loan-statement-text]');
+  if(paste?.value.trim()){
+    const status=paste.closest('details')?.querySelector('[data-loan-import-status]');
+    if(status)status.textContent='Tap Fill blank loan fields to use this text.';
+  }
 });
 function loanContactsForm(l){
   return '<label>Lender or loan servicer<input name="loan_lenderName" maxlength="100" value="'+esc(l.lenderName||'')+'"></label>'+
