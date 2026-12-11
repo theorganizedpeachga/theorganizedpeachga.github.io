@@ -234,9 +234,8 @@ function homeMoneyTotals(day=today()){
     due:homeUnpaidBillsThisWeek(day).reduce((total,row)=>total+Math.round(row.balance*100),0)/100,
     override:f.rows.some(r=>r.split.spending!=null),checks:f.rows.length};
 }
-function homeSavedBillPlans(day=today()){
-  const {lo,hi}=homeWeekBounds(day);
-  const rows=(s.bills||[]).flatMap((b,index)=>{
+function savedBillPlanRows(){
+  return (s.bills||[]).flatMap((b,index)=>{
     if(!b||b.removed)return [];
     const planned=Math.round(Number(b.plan||0)*100);
     const remaining=Math.max(0,Math.round(Number(b.amount)*100)-Math.round(paid(b)*100));
@@ -244,6 +243,9 @@ function homeSavedBillPlans(day=today()){
     return Number.isSafeInteger(planned)&&planned>0&&remaining>0
       ?[{index,name:b.name,date,cents:Math.min(planned,remaining)}]:[];
   }).sort((a,b)=>a.date.localeCompare(b.date)||String(a.name).localeCompare(String(b.name)));
+}
+function homeSavedBillPlans(day=today()){
+  const {lo,hi}=homeWeekBounds(day),rows=savedBillPlanRows();
   const thisWeek=rows.filter(x=>x.date>=lo&&x.date<=hi);
   const earlier=rows.filter(x=>x.date&&x.date<lo);
   const undated=rows.filter(x=>!x.date);
@@ -402,7 +404,7 @@ function isAgendaCall(entry){
   return entry.dayPlanKind==='Call'||/^(?:call|phone|return call|call back)(?:\s|:|$)/i.test(entry.name||'');
 }
 function homeAgendaRows(day){
-  const calendar=[...homeCalendarEvents(day),...vehicleCalendarEntries(day.slice(0,7)).filter(x=>x.date===day)]
+  const calendar=[...homeCalendarEvents(day),...vehicleCalendarEntries(day.slice(0,7)).filter(x=>x.date===day),...datedPaymentsOnCalendar().filter(x=>x.date===day)]
     .map(entry=>({...entry,agendaKind:isAgendaCall(entry)?'Call':entry.dayPlanKind||entry.kind||'Calendar',target:'Calendar'}));
   const key=x=>[String(x.name||'').trim().toLowerCase(),String(x.person||'').trim().toLowerCase(),x.time||''].join('|');
   const existingCalls=new Set(calendar.filter(isAgendaCall).map(key));
@@ -497,7 +499,7 @@ function homeAgendaView(day){
   const next=nextHomeAgendaRow(rows,String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0'));
   const pending=rows.filter(x=>!x.done).length;
   const line=x=>'<li style="margin:6px 0"><button type="button" class="billrow glance-row planner-tinted"'+plannerAccent(x)+' '+
-    (x.target==='Calendar'?'data-home-date="'+esc(day)+'"':'data-page="'+x.target+'"')+'><span><strong>'+plannerItemLabel(x)+'</strong><small>'+
+    (Number.isInteger(x.plannedBill)?'data-calbill="'+x.plannedBill+'"':x.target==='Calendar'?'data-home-date="'+esc(day)+'"':'data-page="'+x.target+'"')+'><span><strong>'+plannerItemLabel(x)+'</strong><small>'+
     esc([x.time?routeClock(routeClockMinutes(x.time)):'Anytime',x.agendaKind,x.location,x.person,x.done?'Done':''].filter(Boolean).join(' · '))+'</small></span></button>'+agendaDepartureControls(x)+'</li>';
   const list=group=>'<ol style="list-style:none;padding:0">'+group.map(line).join('')+'</ol>';
   const stops=dayRouteStops(day);
@@ -1702,7 +1704,7 @@ function projectedQuarterlyBills(month){
 }
 function calendarEntryTools(entry){
   if(entry.fulfillmentId)return rxFulfillmentContactView(rxFulfillmentPharmacy(entry))+rxFulfillmentControls(entry)+' <button type="button" data-page="Care">Open Care to reschedule</button>';
-  if(entry.kind==='Planned payment')return '<button type="button" data-open-payment-plans>See planned payments in Bills</button>';
+  if(entry.kind==='Planned payment')return Number.isInteger(entry.plannedBill)?'<button type="button" data-calbill="'+entry.plannedBill+'">Open bill plan</button>':'<button type="button" data-open-payment-plans>See planned payments in Bills</button>';
   if(entry.billProjection)return s.bills[entry.bill]?.removed?'':'<button type="button" data-calbill="'+entry.bill+'">View recurring bill</button>';
   const departure=entry.source==='events'?agendaDepartureControls({...entry,target:'Calendar',agendaKind:entry.dayPlanKind||entry.kind}):'';
   if(entry.seriesOriginalDate)return '<button type="button" data-calseries="'+esc(entry.seriesOriginalDate)+'">Go to original event to edit</button>'+departure;
@@ -2462,7 +2464,10 @@ document.addEventListener('change',event=>{
   document.getElementById('bill-order')?.focus({preventScroll:true});
 });
 function datedPaymentsOnCalendar(){
-  return activePlannerItems(s.datedPaymentPlans||[]).map(item=>({...item,name:item.name+' · '+money(item.amount),kind:'Planned payment'}));
+  const linked=savedBillPlanRows().filter(row=>row.date).map(row=>({
+    name:row.name+' · '+money(row.cents/100),date:row.date,kind:'Planned payment',plannedBill:row.index
+  }));
+  return [...activePlannerItems(s.datedPaymentPlans||[]).map(item=>({...item,name:item.name+' · '+money(item.amount),kind:'Planned payment'})),...linked];
 }
 function datedPaymentPlansView(){
   const rows=indexedPlannerItems(s.datedPaymentPlans||[]).sort((a,b)=>a.item.date.localeCompare(b.item.date)||a.item.name.localeCompare(b.item.name));
