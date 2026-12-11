@@ -5540,7 +5540,7 @@ function peachBackupView(){
       '<small>At least 8 characters. Don’t reuse your email or banking password.</small>','Create protected backup')+'</details>'+
     (peachBackupDownload?'<p><a href="'+esc(peachBackupDownload.url)+'" download="'+esc(peachBackupDownload.name)+'">Download backup to Files</a></p>':'')+
     '<details '+(preview?'open':'')+'><summary>Restore a backup</summary><p>Restore replaces the planner on this device. Make a backup of this device first if it has anything you want to keep.</p>'+
-    form('peach-preview','<label>Peach backup file<input name="backupFile" type="file" accept=".peachbackup" required></label>'+
+    form('peach-preview','<label>Peach backup file<input name="backupFile" type="file" required></label><p>On iPhone, tap Choose File, then Browse. Look in Downloads or the folder where you saved your Peach backup.</p>'+
       '<label>Backup password<input name="password" type="password" maxlength="128" autocomplete="off" required></label>','Preview backup')+
     (preview?'<section class="item"><strong>Ready to restore</strong><p>'+esc([preview.state.bills.length+' bills',preview.state.events.length+' calendar events',
       preview.state.chores.length+' chores',preview.state.meals.length+' planned meals',(preview.state.medicationPlans||[]).length+' medication entries',preview.media.length+' separate media files'].join(' · '))+
