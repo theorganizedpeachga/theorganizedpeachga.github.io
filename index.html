@@ -51,7 +51,15 @@
 .peach-loan-settings label input:not([type=checkbox]),.peach-loan-settings label select,.peach-loan-settings label textarea{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;margin-top:.25rem}
 .chore-simple{display:grid;gap:.65rem;min-width:0}.chore-simple>label{display:grid;gap:.3rem;min-width:0}.chore-simple>label>input,.chore-simple>label>select{width:100%;max-width:100%;min-width:0;box-sizing:border-box}.chore-simple details>.chore-simple{margin-top:.65rem}.chore-photo-actions{display:flex;gap:.6rem;align-items:start;flex-wrap:wrap;margin:.5rem 0}.chore-camera-button{display:inline-flex;align-items:center;min-height:44px;padding:.2rem .65rem;border:1px solid #bb8eaa;border-radius:.6rem;position:relative;cursor:pointer}.chore-camera-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.chore-camera-button:focus-within{outline:2px solid currentColor;outline-offset:2px}
 .chore-weekdays{border:1px solid #c69eb8;border-radius:.65rem;min-width:0}.chore-weekdays>div{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.4rem}.chore-weekdays label{min-height:44px;display:inline-flex;align-items:center;gap:.25rem;padding:0 .35rem}.chore-weekdays[hidden],.chore-turns[hidden]{display:none}.chore-turns label{display:grid;margin-top:.5rem;gap:.25rem}
-.room-checklist-panel{display:grid;gap:.65rem;padding:1rem;background:var(--card,#fff);border:1px solid rgba(124,82,113,.2);border-radius:1rem;min-width:0}.room-checklist-panel fieldset{min-width:0}.room-checklist-tools{display:grid;gap:.35rem;padding-top:.45rem;margin-top:.5rem;border-top:1px solid rgba(124,82,113,.2)}.room-checklist-tools form label{display:grid;gap:.3rem}.room-checklist-tools form input:not([type=checkbox]){max-width:100%;width:100%;box-sizing:border-box}
+.room-checklist-panel{display:grid;gap:.65rem;padding:1rem;background:var(--card,#fff);border:1px solid rgba(124,82,113,.2);border-radius:1rem;min-width:0}.room-checklist-panel fieldset{min-width:0}
+.room-checklist-panel>.chore-room-picker{padding:0;margin:0;min-width:0;overflow:hidden;border:1px solid var(--ch-room-line);border-radius:13px;background:#fffdfb}
+.chore-room-picker>.chore-room-picker-title{box-sizing:border-box;min-height:48px;padding:.52rem .72rem;border-left:6px solid var(--ch-room-line);background:var(--ch-room-bg);display:flex;gap:.5rem;align-items:center;justify-content:space-between;list-style:none;cursor:pointer;color:#30222b}
+.chore-room-picker-title::-webkit-details-marker{display:none}
+.chore-room-picker-title>span:first-child{min-width:0;overflow-wrap:anywhere}
+.chore-room-picker-title .chore-person-meta{display:flex;gap:.55rem;align-items:center;flex-shrink:0;font-size:.8rem;color:#51424b}
+.chore-room-picker[open]>summary .chore-person-meta::after{transform:rotate(225deg);margin-bottom:-.2rem}
+.chore-room-picker-title:focus-visible{outline:3px solid #854562;outline-offset:-4px}
+.chore-room-picker .room-checklist{padding:.65rem .72rem;margin:0;min-width:0}.room-checklist-tools{display:grid;gap:.35rem;padding-top:.45rem;margin-top:.5rem;border-top:1px solid rgba(124,82,113,.2)}.room-checklist-tools form label{display:grid;gap:.3rem}.room-checklist-tools form input:not([type=checkbox]){max-width:100%;width:100%;box-sizing:border-box}
 .room-checklist-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .5rem;align-items:start;margin:.2rem 0}.room-pick-schedule{display:contents}.room-pick-schedule>select{width:auto;min-width:5.6rem;min-height:44px;max-width:100%}.room-pick-schedule>details{grid-column:1/-1;margin:0 0 .3rem}.room-pick-days{display:flex;gap:.35rem;flex-wrap:wrap}.room-pick-days label{min-height:44px;display:inline-flex;align-items:center;gap:.2rem}
 .room-time-tiles{display:flex;gap:.18rem;justify-content:flex-end;flex-wrap:nowrap}.room-time-tiles label{position:relative;display:inline-flex!important;min-width:2.6rem;min-height:44px;white-space:nowrap;margin:0!important}.room-time-tiles input[type=radio]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}.room-time-tiles span{display:flex;align-items:center;justify-content:center;padding:0 .38rem;min-height:44px;border-radius:.55rem;border:1px solid #bc99ae;font-size:.83rem;font-weight:700;pointer-events:none}.room-time-tiles input:checked+span{background:#f3d6e4;border-color:#925a7b;color:#3a2031}.room-time-tiles input:focus-visible+span{outline:2px solid currentColor;outline-offset:2px}
 .room-checklist-week{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.45rem;align-items:center;text-align:center}.room-checklist-week button{min-height:44px;min-width:44px;font-size:1.28rem}.room-checklist-week strong{font-size:1.04rem}.room-checklist-panel>details input{max-width:100%}
@@ -5904,7 +5912,17 @@ function confirmPeachRoomImport(){
     if(result)result.textContent=created.length+' chores added. Existing chores, assignments and other app data were left as they were.';
   }catch(error){if(out.isConnected)out.textContent=error.message||'Could not save. Nothing was imported.';}
 }
+const openRoomChecklistBoxes=new Set();
+function rememberRoomChecklistBox(panel){
+  if(!panel.isConnected)return;
+  const key=panel.dataset.roomChecklistBox;
+  panel.open?openRoomChecklistBoxes.add(key):openRoomChecklistBoxes.delete(key);
+}
+document.addEventListener('toggle',event=>{
+  if(event.target.matches('details[data-room-checklist-box]'))rememberRoomChecklistBox(event.target);
+},true);
 function roomChoreChecklist(){
+  document.querySelectorAll('details[data-room-checklist-box]').forEach(rememberRoomChecklistBox);
   const date=chorePickerDate||today(),person=chorePickerPerson||s.lastRoomChorePerson||'';
   const {from,to}=choreWeek(date),draft=roomPickDraft(person,date);
   const assigned=new Map();
@@ -5922,18 +5940,21 @@ function roomChoreChecklist(){
     group.templates.push(choice);
     if(!choice.taskHidden)group.choices.push(choice);
   }
-  const checklist=[...groups].map(([key,{room,choices,templates}],roomIndex)=>{
-    return '<fieldset class="room-checklist"><legend>'+esc(room)+'</legend>'+
+  const checklist=[...groups].map(([key,{room,choices,templates}])=>{
+    const [bg,line]=choreRoomTone(householdNameKey(room));
+    return '<details class="chore-room-picker" data-room-checklist-box="'+esc(key)+'" '+(openRoomChecklistBoxes.has(key)?'open ':'')+
+      'style="--ch-room-bg:'+bg+';--ch-room-line:'+line+'"><summary class="chore-room-picker-title"><span>'+esc(room)+
+      '</span><small class="chore-person-meta">'+choices.length+(choices.length===1?' chore':' chores')+'</small></summary><div class="room-checklist">'+
       choices.map(choice=>{
         const chores=assigned.get(choice.id);
         const checked=chores||draft.checked.includes(choice.id);
         return '<div class="room-checklist-row"><label><input type="checkbox" form="peach-room-assignment" data-room-chore-pick name="choices" value="'+esc(choice.id)+'" '+(checked?'checked ':'')+
           (chores||!person?'disabled ':'')+'> <span>'+esc([choice.name,choreEstimateLabel(choice.estimateMinutes)].filter(Boolean).join(' · '))+
           (chores?chores.map(chore=>'<small>'+esc((chore.person?(chore.pickedFirst?'Picked by ':'Assigned to ')+chore.person:'Already on the chart')+' · '+pretty(chore.date)+(chore.done?' · Done':''))+'</small>').join(''):'')+'</span></label>'+(chores?'':roomPickScheduleFields(choice,draft.schedule[choice.id]))+(choice.importFrequency?'<small>'+esc(choice.importFrequency)+' checklist chore</small>':'')+(choice.importSteps?.length?'<details><summary>ⓘ How to do it</summary><ol>'+choice.importSteps.map(step=>'<li>'+esc(step)+'</li>').join('')+'</ol></details>':'')+'</div>';
-      }).join('')+(choices.length?'':'<p>No visible checklist chores yet.</p>')+roomInlineTools(room,key,templates)+'</fieldset>';
+      }).join('')+(choices.length?'':'<p>No visible checklist chores yet.</p>')+roomInlineTools(room,key,templates)+'</div></details>';
   }).join('');
-  return '<section aria-labelledby="room-chore-heading"><h3 id="room-chore-heading">Weekly room checklist</h3>'+
-    '<p class="muted">Choose a person, check the chores you want, and tap Assign selected chores. Already taken chores stay locked for the week.</p>'+
+  return '<section aria-labelledby="room-chore-heading"><h3 id="room-chore-heading">All chores by room</h3>'+
+    '<p class="muted">Tap a room to see its checklist. To assign chores, choose a person, check the chores, then tap Assign selected chores. Already taken chores stay locked for the week.</p>'+
     '<p id="room-pick-status" role="status" tabindex="-1">'+esc(roomPickNotice)+'</p><p><a href="#family-chore-lists">Go to personal lists</a></p>'+
     '<details class="item"><summary>＋ Add a person</summary>'+
     form('room-chore-member','<label>Name<input name="name" maxlength="100" required></label>','Save person')+'</details>'+
