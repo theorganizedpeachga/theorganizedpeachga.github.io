@@ -234,6 +234,19 @@ function homeMoneyTotals(day=today()){
     due:homeUnpaidBillsThisWeek(day).reduce((total,row)=>total+Math.round(row.balance*100),0)/100,
     override:f.rows.some(r=>r.split.spending!=null),checks:f.rows.length};
 }
+function homeSavedBillPlans(){
+  const rows=(s.bills||[]).flatMap((b,index)=>{
+    if(!b||b.removed)return [];
+    const planned=Math.round(Number(b.plan||0)*100);
+    const remaining=Math.max(0,Math.round(Number(b.amount)*100)-Math.round(paid(b)*100));
+    return Number.isSafeInteger(planned)&&planned>0&&remaining>0
+      ?[{index,name:b.name,date:b.date,cents:Math.min(planned,remaining)}]:[];
+  }).sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||String(a.name).localeCompare(String(b.name)));
+  if(!rows.length)return '';
+  const sum=rows.reduce((n,x)=>n+x.cents,0);
+  const list=rows.map(x=>'<button class="billrow glance-row" type="button" data-calbill="'+x.index+'"><span><strong>'+esc(x.name)+'</strong></span><span>'+esc(money(x.cents/100))+' planned</span></button>').join('');
+  return '<details open><summary>Saved bill plans · '+esc(money(sum/100))+'</summary>'+list+'</details>';
+}
 function homeBillsDeposits(){
   const day=today(),{checks,deposits}=homePaydayRows(day),x=homeMoneyTotals(day);
   const depositRow=({p,index,ruleId,expected,received})=>'<div><p><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+' · '+
@@ -244,6 +257,7 @@ function homeBillsDeposits(){
     (checks.length?checks.map(({p})=>'<p><strong>'+esc(p.name)+'</strong> · '+pretty(p.date)+' · <strong>'+money(p.actual??p.expected)+'</strong> '+(p.actual==null?'expected':'recorded')+'</p>').join(''):'<p>No paychecks entered for this week.</p>')+
     '<div class="grid">'+tile('Total take-home',x.checks?money(x.total):'Not entered')+billTile+tile('Savings set aside',money(x.savings))+
     tile(x.remaining<0?'Short after set-asides':'Remaining after set-asides',x.checks?money(Math.abs(x.remaining)):'Not entered')+'</div>'+
+    homeSavedBillPlans()+
     (x.house?'<p>Also set aside for House: '+money(x.house)+'</p>':'')+
     (x.override?'<small>Remaining uses your Spending override.</small>':'')+
     (deposits.length?'<details><summary>Bills account deposits</summary>'+deposits.map(depositRow).join('')+'<small>Peach doesn’t check your bank.</small></details>':'')+'</section>';
