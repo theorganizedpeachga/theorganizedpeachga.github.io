@@ -5060,8 +5060,8 @@ function saveTaskAssignee(fields){
   s.familyMembers=[...householdMembers(),name];
   return name;
 }
-function taskAssigneeFields(person=''){
-  return assignmentPersonField(person,'Assign to')+
+function taskAssigneeFields(person='',choreOnly=false){
+  return assignmentPersonField(person,'Assign to',false,'',choreOnly)+
     '<label>Or add a new person<input name="newPerson" maxlength="100" autocomplete="off" placeholder="Type their name"></label>'+
     '<small>New names are saved to Family members when you save the task.</small>';
 }
@@ -5091,8 +5091,8 @@ function assignmentPersonChoices(extra=''){
   }
   return [...people.values()];
 }
-function assignmentPersonField(person='',label='Assigned to (optional)',required=false,id=''){
-  const choices=assignmentPersonChoices(person);
+function assignmentPersonField(person='',label='Assigned to (optional)',required=false,id='',choreOnly=false){
+  const choices=assignmentPersonChoices(person).filter(name=>!choreOnly||!choreHiddenPeople().includes(householdNameKey(name)));
   return '<label>'+esc(label)+'<select name="person" '+(id?'id="'+esc(id)+'" ':'')+(required?'required':'')+'>'+
     '<option value="">'+(required?'Choose a family member':'Not assigned')+'</option>'+
     choices.map(name=>'<option value="'+esc(name)+'" '+(householdNameKey(name)===householdNameKey(person||'')?'selected':'')+'>'+esc(name)+'</option>').join('')+
@@ -5222,6 +5222,7 @@ function markChore(item,done,proof={}){
     if(proof.photo)item.completionPhoto=proof.photo;
     if(proof.video)item.completionVideo=proof.video;
   }else{
+    if(s.chores.includes(item)&&choreHiddenPeople().includes(householdNameKey(item.person||'')))item.person='';
     delete item.doneAt;
     delete item.earnedCents;
     delete item.earnedReward;
@@ -5320,7 +5321,7 @@ function choreActivityView(everyone=false){
 }
 function choreFields(item={}){
   return '<label>Chore<input name="name" maxlength="160" required value="'+esc(item.name||'')+'"></label>'+
-    taskAssigneeFields(item.person||'')+(item.roomChoreId?'<p class="muted">Room: '+esc(item.room||'')+'</p>':'<label>Room (optional)<input name="room" list="chore-room-labels" maxlength="80" value="'+esc(item.room||'')+'" placeholder="Kitchen, Bathroom, Bedroom…"></label>')+'<label>Due date<input name="date" type="date" required value="'+esc(item.date||today())+'"></label>'+
+    taskAssigneeFields(item.person||'',true)+(item.roomChoreId?'<p class="muted">Room: '+esc(item.room||'')+'</p>':'<label>Room (optional)<input name="room" list="chore-room-labels" maxlength="80" value="'+esc(item.room||'')+'" placeholder="Kitchen, Bathroom, Bedroom…"></label>')+'<label>Due date<input name="date" type="date" required value="'+esc(item.date||today())+'"></label>'+
     '<label>Time (optional)<input type="time" name="time" value="'+esc(item.time||'')+'"></label>'+
     choreEstimateField(item.estimateMinutes)+choreRewardField(item.rewardCents)+customChoreRewardField(item.rewardText)+plannerStyleFields(item);
 }
@@ -5423,7 +5424,7 @@ function choreRotationView(){
       if(!choice)return '';
       return '<article class="item"><strong>'+esc(choice.room+' · '+choice.name)+'</strong><p>'+
         esc(rule.frequency+' · Starts '+pretty(rule.start)+(rule.end?' · Ends '+pretty(rule.end):''))+'</p><p>'+
-        esc(rule.people.join(' → '))+'</p><details><summary>Edit rotation</summary>'+
+        esc(rule.people.map(name=>name||'Unassigned').join(' → '))+'</p><details><summary>Edit rotation</summary>'+
         form('chore-rotation:'+rule.id,choreRotationFields(rule),'Save changes')+
         '<button type="button" data-stop-rotation="'+esc(rule.id)+'">Stop future repeats</button></details></article>';
     }).join('')+'</details>';
@@ -5444,6 +5445,7 @@ function saveChoreRotation(id,fields){
   if(!people.length||people.length>30||people.some(name=>name.length>100))
     return alert('Enter 1 to 30 names in rotation order.');
   const members=new Map(householdMembers().map(name=>[householdNameKey(name),name]));
+  if(people.some(name=>choreHiddenPeople().includes(householdNameKey(name))))return alert('Add removed people back in Chores → Manage people first.');
   const order=people.map(name=>{
     const key=householdNameKey(name);
     if(!members.has(key))members.set(key,name);
@@ -5598,7 +5600,7 @@ function roomChoreChecklist(){
     form('room-chore-member','<label>Name<input name="name" maxlength="100" required></label>','Save person')+'</details>'+
     form('assign-room-chores','<label>Do these chores on<input id="room-chore-date" name="date" type="date" required value="'+esc(date)+'"></label>'+
       '<p class="muted">Week of '+pretty(from)+' – '+pretty(to)+'</p>'+
-      assignmentPersonField(person,'Pick or assign for',true,'room-chore-person')+checklist+
+      assignmentPersonField(person,'Pick or assign for',true,'room-chore-person',true)+checklist+
       '<label>Repeat selected assignments<select id="room-chore-repeat" name="repeat"><option value="">Just once</option>'+
       choreFrequencies.map(freq=>'<option value="'+freq+'" '+(roomAssignRepeat===freq?'selected':'')+'>'+freq+'</option>').join('')+
       '</select></label><small>This applies to the checked chores when you tap Assign selected chores. Picks are always one-time.</small>','Assign selected chores')+
@@ -5609,6 +5611,7 @@ function roomChoreChecklist(){
 }
 function assignRoomChores(fields,selected,picked=false){
   const enteredName=fields.person.trim();
+  if(choreHiddenPeople().includes(householdNameKey(enteredName)))return alert('Add this person back in Chores → Manage people first.');
   if(!enteredName||!fields.date)return alert('Choose a person and a day for these chores.');
   const repeat=!picked&&choreFrequencies.includes(fields.repeat)?fields.repeat:'';
   if(repeat&&fields.date<today())return alert('Choose today or a future date to start a repeating chore.');
@@ -6004,47 +6007,58 @@ function choreCountText({done,left,overdue}){
 function choreProgressMeter({done,total},label){
   return total?'<progress class="chore-progress-meter" aria-label="'+esc(label)+'" value="'+done+'" max="'+total+'">'+done+' of '+total+' done</progress>':'';
 }
-function choreChartTask({item,index,kind}){
+function choreChartTask({item,index,kind,former}){
   if(kind==='meal')return cookingChoreCard(item,index,true);
   const frequency=item.repeatFrequency||(item.rotationId?(s.choreRotations||[]).find(r=>r.id===item.rotationId)?.frequency:'');
   const detail=esc([pretty(item.date),frequency?frequency+' repeat':'',choreEstimateLabel(item.estimateMinutes)].filter(Boolean).join(' · '));
   return '<article class="planner-tinted"'+plannerAccent(item)+'><label><input type="checkbox" data-check="chores:'+index+'" '+(item.done?'checked':'')+
-    '> <span><strong>'+plannerItemLabel(item)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':'')+'</span></label>'+
+    '> <span><strong>'+plannerItemLabel(item)+'</strong>'+(item.pickedFirst?' <small>· Picked</small>':item.roomChoreId?' <small>· Assigned</small>':'')+(detail?' · '+detail:'')+(former&&item.person?' <small>· Completed by '+esc(item.person)+'</small>':'')+(item.done?' <small>· Done</small>':choreIsOverdue(item)?' <small class="chore-overdue">· Overdue</small>':'')+'</span></label>'+
     choreCompletionTools(item,index)+'<details><summary>Edit chore</summary>'+form('chore-chart:'+index,choreFields(item),'Save chore')+
     plannerRemoveButton('chores',index)+'</details></article>';
 }
 
 
 let choreChartPerson=null,chorePeopleManageOpen=false;
+const formerChoresKey=Symbol('former chores');
 function choreHiddenPeople(){
-  return Array.isArray(s.choreHiddenPeople)?s.choreHiddenPeople:[];
+  return Array.isArray(s.choreRemovedPeople)?s.choreRemovedPeople:[];
+}
+function choreRemovePersonState(state,key,next){
+  const match=name=>householdNameKey(String(name||''))===key;
+  return {...state,choreRemovedPeople:next,
+    lastRoomChorePerson:match(state.lastRoomChorePerson)?'':state.lastRoomChorePerson,
+    chores:state.chores.map(item=>!item.done&&!item.removed&&match(item.person)?{...item,person:''}:item),
+    choreRotations:(state.choreRotations||[]).map(rule=>!rule.end||rule.end>=today()?
+      {...rule,people:rule.people.map(name=>match(name)?'':name)}:rule)};
 }
 function chorePeoplePicker(groups,selected){
   const hidden=choreHiddenPeople();
-  const names=[...groups].filter(([key])=>key);
+  const names=[...new Map([...householdMembers().map(person=>[householdNameKey(person),{person}]),...[...groups].filter(([key])=>typeof key==='string'&&key)]).entries()];
   const entries=[[null,'Everyone',[...groups.values()].flatMap(group=>group.rows)],
-    ...[...groups].filter(([key])=>!hidden.includes(key)).map(([key,{person,rows}])=>[key,person||'Unassigned',rows])];
+    ...[...groups].filter(([key])=>typeof key==='string'&&!hidden.includes(key)).map(([key,{person,rows}])=>[key,person||'Unassigned',rows])];
   return '<section class="item" aria-labelledby="chore-people-heading"><h3 id="chore-people-heading">Family members</h3>'+
     (entries.length>1?'<div class="chore-people-picker" role="group" aria-label="Show chores for">'+entries.map(([key,label,rows])=>{
       const left=choreChartCounts(rows).left;
       return '<button type="button" data-chore-person-filter="'+esc(key===null?'everyone':'person:'+key)+'" aria-pressed="'+(selected===key)+'" aria-controls="peach-filtered-chores">'+
         '<span>'+esc(label)+'</span><small>'+left+' left</small></button>';
-    }).join('')+'</div>':names.length?'<p class="muted">No names are showing. Use Manage people to bring them back.</p>':'<p class="muted">Add a family member to start their chore list.</p>')+
+    }).join('')+'</div>':names.length?'<p class="muted">No active people in Chores. You can add someone back below.</p>':'<p class="muted">Add a family member to start their chore list.</p>')+
     '<details id="chore-manage-people" '+(chorePeopleManageOpen?'open':'')+'><summary>Manage people</summary>'+
     form('room-chore-member','<label>Name<input name="name" maxlength="100" required></label>','Add person')+
-    (names.length?'<p class="muted">Hide a name from the shortcuts above. Their chores and history stay in Everyone.</p><ul class="chore-manage-list">'+
-    names.map(([key,{person}])=>'<li><span>'+esc(person)+'</span><button type="button" data-chore-person-visibility="'+esc(key)+'" aria-label="'+esc((hidden.includes(key)?'Show ':'Hide ')+person)+'">'+(hidden.includes(key)?'Show':'Hide')+'</button></li>').join('')+'</ul>':'')+
+    (names.length?'<p class="muted">Remove someone from Chores without deleting any chores or changing their household profile.</p><ul class="chore-manage-list">'+
+    names.map(([key,{person}])=>'<li><span>'+esc(person)+'</span><button type="button" data-chore-person-visibility="'+esc(key)+'" aria-label="'+esc((hidden.includes(key)?'Add back ':'Remove ')+person)+'">'+(hidden.includes(key)?'Add back':'Remove')+'</button></li>').join('')+'</ul>':'')+
     '</details></section>';
 }
 document.addEventListener('click',event=>{
   const control=event.target.closest('[data-chore-person-visibility]');
   if(control){
     const key=control.dataset.chorePersonVisibility;
-    const hidden=choreHiddenPeople(),next=hidden.includes(key)?hidden.filter(x=>x!==key):[...hidden,key];
-    const pending={...s,choreHiddenPeople:next};
+    const hidden=choreHiddenPeople(),restoring=hidden.includes(key),next=restoring?hidden.filter(x=>x!==key):[...hidden,key];
+    if(!restoring&&!confirm('Remove this person from Chores? Open chores and their repeating turns become unassigned. Completed chores and other tabs stay unchanged.'))return;
+    const pending=restoring?{...s,choreRemovedPeople:next}:choreRemovePersonState(s,key,next);
     try{localStorage.setItem('peach-web-test',JSON.stringify(pending));}
     catch{return alert('The list couldn’t be saved. No names changed.');}
     s=pending;
+    if(!restoring&&householdNameKey(chorePickerPerson||'')===key)chorePickerPerson='';
     if(next.includes(choreChartPerson))choreChartPerson=null;
     chorePeopleManageOpen=true;render();
     [...document.querySelectorAll('[data-chore-person-visibility]')].find(b=>b.dataset.chorePersonVisibility===key)?.focus({preventScroll:true});
@@ -6064,14 +6078,16 @@ function choreChart(){
   const present=range.from<=today()&&today()<=range.to;
   for(const person of householdMembers()){
     const key=householdNameKey(person);
-    if(key&&!groups.has(key))groups.set(key,{person,rows:[]});
+    if(key&&!choreHiddenPeople().includes(key)&&!groups.has(key))groups.set(key,{person,rows:[]});
   }
   for(const row of householdChoreRows()){
     if(row.item.date&&(row.item.date<range.from||row.item.date>range.to)&&!(present&&choreIsOverdue(row.item)))continue;
     const person=row.item.person?.trim()||'';
-    const key=householdNameKey(person);
-    if(!groups.has(key))groups.set(key,{person,rows:[]});
-    groups.get(key).rows.push(row);
+    const removed=choreHiddenPeople().includes(householdNameKey(person));
+    const former=removed&&(row.item.done||row.kind==='meal');
+    const key=former?formerChoresKey:removed?'':householdNameKey(person);
+    if(!groups.has(key))groups.set(key,{person:removed?'':person,rows:[],former});
+    groups.get(key).rows.push(former?{...row,former:true}:row);
   }
   const fallback=['#a74973','#277970','#5a56a1','#9b5420','#4d7937','#32698f','#995153'];
   const known=new Set(householdMembers().map(householdNameKey));
@@ -6087,12 +6103,12 @@ function choreChart(){
   return '<h2 id="family-chore-lists">Family chore chart</h2>'+chorePeoplePicker(groups,selected)+'<p><a href="#room-chore-heading">Pick or assign room chores</a> · <a href="#chore-rotations">Manage repeating chores</a></p>'+choreChartControls(date,range)+'<section id="peach-filtered-chores" aria-label="'+esc(selectedName?selectedName+'’s chores':selected===null?'Everyone’s chores':'Unassigned chores')+'">'+progress+choreChartRoomOptions()+'<details class="item"><summary>＋ Add chore</summary>'+
     form('chore-chart',choreFields({date,person:selectedName}),'Save chore')+'</details>'+
     (groups.size?'':'<p>No chores scheduled in this view.</p>')+
-    shown.map(({person,rows})=>{
+    shown.map(({person,rows,former})=>{
       const profile=familyProfile(person),key=householdNameKey(person);
       const color=!person?'#776a71':known.has(key)||Object.hasOwn(s.familyProfiles||{},key)?profile.color:fallback[custom++%fallback.length];
       const personCounts=choreChartCounts(rows);
       return '<section class="chore-person" style="--ch-person:'+color+'"><h3 class="chore-person-title">'+
-        (person?familyBadge(person):'Unassigned')+'<small>'+choreCountText(personCounts)+'</small></h3><div class="chore-person-rooms">'+
+        (person?familyBadge(person):(former?'Past completions &amp; linked meals':'Unassigned'))+'<small>'+choreCountText(personCounts)+'</small></h3><div class="chore-person-rooms">'+
         choreProgressMeter(personCounts,(person||'Unassigned')+' chores completed')+
         (rows.length?'':'<p class="muted">No chores picked or assigned in this view.</p>')+choreChartRooms(rows).map(room=>{
           const [bg,line]=choreRoomTone(room.key);
@@ -6349,6 +6365,7 @@ function saveHouseholdEntry(action,index,fields){
   }
   else Object.assign(item,{date:fields.date,person:fields.person.trim(),time:fields.time||''});
   const candidate=String(fields.newPerson||'').trim()||item.person;
+  if(key==='chores'&&choreHiddenPeople().includes(householdNameKey(candidate||'')))return alert('Add this person back in Chores → Manage people first.');
   if((key==='chores'||(key==='meals'&&fields.cookingChore==='on'))&&
       (!previous||previous.person!==candidate||previous.date!==item.date)&&
       calendarPersonAway(candidate,item.date)&&!confirm(candidate+' is marked unavailable on '+pretty(item.date)+'. Assign anyway?'))return;
