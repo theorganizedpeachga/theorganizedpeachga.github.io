@@ -1402,7 +1402,7 @@ function statementLoanContacts(lines){
   return out;
 }
 const loanStatementLabels={
-  principal:'(?:current (?:loan )?principal balance|outstanding principal(?: balance)?|unpaid principal(?: balance)?|remaining principal balance|principal balance|UPB)',
+  principal:'(?:current (?:loan )?principal balance|outstanding principal(?: balance)?|unpaid principal(?: balance)?|remaining principal balance|principal balance|your loan balance is|UPB)',
   apr:'(?:current (?:annual )?interest rate|(?:fixed |annual |note |loan )?interest rate)',
   pi:'(?:(?:regular |scheduled |monthly )?principal (?:and|&|\\+) interest(?: payment)?|(?:regular |scheduled |monthly )?P\\s*&\\s*I(?: payment)?)',
   count:'(?:(?:number of )?(?:scheduled )?payments remaining|remaining (?:number of )?payments)',
@@ -1425,6 +1425,23 @@ function parseLoanStatement(text){
       const value=rest.match(amount);if(value)values.add(Number(value[1].replaceAll(',','')));
     }
     if(values.size===1)result[key]=values.values().next().value;
+  }
+  // Some servicing dashboards use a headline balance and put the note rate before its label.
+  if(lines.some(line=>/^your loan balance is\b/i.test(line))){
+    const balances=new Set(result.principal==null?[]:[result.principal]),rates=new Set(result.apr==null?[]:[result.apr]);
+    for(let i=0;i<lines.length;i++){
+      const line=lines[i];
+      const rate=line.match(/^(\d{1,2}(?:\.\d{1,6})?)\s*%\s+rate(?:\s*\||\s*$)/i);
+      if(rate)rates.add(Number(rate[1]));
+      if(!/^your loan balance is\b/i.test(line))continue;
+      for(const row of [line.replace(/^your loan balance is\s*[:=]?\s*/i,''),...lines.slice(i+1,i+4)]){
+        if(/^(?:your escrow|loan number|escrow advance|mortgage insurance)/i.test(row))break;
+        const first=row.match(/^\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?=\s|$)/);
+        if(first){balances.add(Number(first[1].replace(/,/g,'')));break;}
+      }
+    }
+    if(balances.size===1)result.principal=[...balances][0];else if(balances.size>1)delete result.principal;
+    if(rates.size===1)result.apr=[...rates][0];else if(rates.size>1)delete result.apr;
   }
   return {...result,...statementLoanContacts(lines)};
 }
@@ -1579,11 +1596,23 @@ async function loanStatementImportText(files,pasted,report){
         worker=created;
       }
       report('Reading screenshot '+(i+1)+' of '+files.length+' on this device…');
-      const image=await resizeSchedulePhoto(file);
-      if(stopped)break;
-      const result=await worker.recognize(image);
-      const text=String(result?.data?.text||'').trim();
-      if(text)sources.push(text);
+      let best='',bestScore=-1;
+      await worker.setParameters({tessedit_pageseg_mode:'3'});
+      for(const turn of [0,-1,1,2]){
+        if(stopped)break;
+        const image=await resizeSchedulePhoto(file,turn);
+        if(stopped)break;
+        const result=await worker.recognize(image);
+        const text=String(result?.data?.text||'').trim();
+        const loan=parseLoanStatement(text),card=creditStatement(text);
+        const fields=['principal','apr','pi','count','dueAmount','disclosedApr','original','term'];
+        const matches=Math.max(fields.filter(k=>Number.isFinite(loan[k])).length,fields.filter(k=>Number.isFinite(card[k])).length);
+        const legible=(text.match(/[a-z]{4,}/gi)||[]).length;
+        const score=matches*1000+Math.min(legible,200);
+        if(score>bestScore){bestScore=score;best=text;}
+        if(matches>=2||(turn===0&&legible>=30)||(matches>=1&&legible>=15))break;
+      }
+      if(best)sources.push(best);
     }
     return sources.join('\n\n');
   };
@@ -2387,16 +2416,18 @@ function schedulePhotoEngine(){
   }).catch(e=>{schedulePhotoLoader=null;throw e;});
   return schedulePhotoLoader;
 }
-async function resizeSchedulePhoto(file){
+async function resizeSchedulePhoto(file,turn=0){
   const url=URL.createObjectURL(file);
   try{
     const img=new Image();
     await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=url;});
     const scale=Math.min(1,2400/Math.max(img.naturalWidth,img.naturalHeight));
     const canvas=document.createElement('canvas');
-    canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+    const width=Math.max(1,Math.round(img.naturalWidth*scale)),height=Math.max(1,Math.round(img.naturalHeight*scale));
+    canvas.width=turn%2?height:width;canvas.height=turn%2?width:height;
     const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(turn*Math.PI/2);
+    ctx.drawImage(img,-width/2,-height/2,width,height);
     return await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Image unavailable')),'image/jpeg',.94));
   }finally{URL.revokeObjectURL(url);}
 }
