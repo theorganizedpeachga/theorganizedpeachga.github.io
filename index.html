@@ -676,7 +676,7 @@ function todayAtAGlance(){
   };
   const billPlans=homeSavedBillPlans(date);
   return '<section aria-labelledby="today-glance"><h2 id="today-glance">Today at a glance</h2><div class="glance-grid">'+
-    group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),'No unpaid bills due this payday week',billPlans?'<div style="margin-top:10px;padding-top:8px;border-top:1px solid currentColor">'+billPlans+'</div>':'')+
+    group('bills','Bills due this payday week',bills,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),'No unpaid bills due this payday week',(billPlans?'<div style="margin-top:10px;padding-top:8px;border-top:1px solid currentColor">'+billPlans+'</div>':'')+'<button type="button" data-moneysection="Bills">Open all bills</button>')+
     (earlier.length?group('pastBills','Past due from earlier weeks',earlier,bill=>row(bill,'data-calbill="'+bill.index+'"',billWhen(bill),money(bill.balance)),''):'')+
     group('care','Past-due care reminders',care,item=>row(item,'data-page="Care"',
       [when(item),item.fulfillmentId&&item.time?routeClock(routeClockMinutes(item.time)):'',item.person,item.fulfillmentId?rxFulfillmentPharmacy(item).name:''].filter(Boolean).join(' · ')),'No past-due care reminders')+
@@ -2628,13 +2628,26 @@ function paidNextDue(bill,remaining){
   const date=remaining===0?nextBillCycleDate(bill):'';
   return date?'<small>Next due '+pretty(date)+'</small>':'';
 }
+function billListCard(bill,index){
+  try{return billCard(bill,index)}catch(error){
+    console.warn('Could not draw a bill card',error?.name);
+    return '<article class="item"><strong>'+esc(bill.name||'Saved bill')+'</strong><p>'+esc(pretty(bill.date))+'</p><small>This card couldn’t open. The saved bill wasn’t changed.</small></article>';
+  }
+}
+function billsRenderFallback(error){
+  console.warn('Could not draw full Bills list',error?.name);
+  return '<button type="button" data-moneysection="Overview">‹ My Money</button><h2>Bills</h2>'+
+    '<p role="status">The full view couldn’t load. Here are your saved bills. No entries were changed by opening this view.</p>'+
+    (Array.isArray(s.bills)?s.bills.filter(b=>b&&!b.removed&&!b.statementSuperseded).map(b=>'<article class="item"><strong>'+esc(b.name||'Saved bill')+'</strong><p>'+esc(pretty(b.date))+'</p></article>').join(''):'')+
+    '<button type="button" data-moneysection="Bills">Try the full Bills view again</button>';
+}
 function paidBillsView(){
   const bills=indexedPlannerItems(s.bills).map(({item,index})=>({bill:item,index}))
     .filter(({bill})=>billOwedCents(bill)===0&&(!fixedPayoffBill(bill)||paid(bill)>0))
     .map(item=>({...item,lastPaid:item.bill.payments.reduce((latest,payment)=>payment.date>latest?payment.date:latest,'')}))
     .sort((a,b)=>b.lastPaid.localeCompare(a.lastPaid));
   return bills.length?'<section aria-labelledby="paid-bills"><h3 id="paid-bills">Paid bills</h3>'+
-    bills.map(({bill,index})=>billCard(bill,index)).join('')+'</section>':'';
+    bills.map(({bill,index})=>billListCard(bill,index)).join('')+'</section>':'';
 }
 function unpaidBillsView(){
   const byPriority=s.billOrder==='priority';
@@ -2643,7 +2656,7 @@ function unpaidBillsView(){
   return '<label for="bill-order">Sort bills</label> <select id="bill-order">'+
     '<option value="due" '+(!byPriority?'selected':'')+'>Due date</option>'+
     '<option value="priority" '+(byPriority?'selected':'')+'>Payment priority</option></select>'+
-    bills.map(({bill,index})=>billCard(bill,index)).join('');
+    bills.map(({bill,index})=>billListCard(bill,index)).join('');
 }
 document.addEventListener('change',event=>{
   if(event.target.id!=='bill-order')return;
@@ -2944,7 +2957,7 @@ function billAccountEditor(balance){
   const rules=directBillSchedules();
   return '<h3 id="account-card-title" tabindex="-1">Edit Bill account</h3>'+
     (billAccountNotice?'<p role="status">'+esc(billAccountNotice)+'</p>':'')+
-    billAccountProjectionView(balance)+billAccountPaydayOutlook()+'<h4>Scheduled deposits</h4>'+
+    '<button type="button" data-moneysection="Bills">Open all bills</button>'+billAccountProjectionView(balance)+billAccountPaydayOutlook()+'<h4>Scheduled deposits</h4>'+
     rules.map(rule=>'<details><summary>'+esc(rule.name)+' · '+money(rule.cents/100)+' · '+esc(rule.frequency)+'</summary>'+directDepositForm(rule)+'</details>').join('')+
     '<details '+(!rules.length?'open':'')+'><summary>Add a scheduled deposit</summary>'+directDepositForm()+'</details>'+
     (legacy.length?'<details><summary>Deposits already planned from paychecks</summary>'+legacy.map(({p})=>'<p>'+esc(p.name)+' · '+money(checkBillsDeposit(p))+' · '+pretty(p.date)+'</p>').join('')+'<p>To change one here, add a schedule and select that paycheck. Peach won’t count both.</p></details>':'')+
@@ -3084,7 +3097,7 @@ function moneyOverview(){
     moneyOverviewTile('Achievements','🏅','Celebrate your progress','#FFF0C9')+'</div>';
 }
 function moneyView(){let back='<button data-moneysection="Overview">‹ My Money</button>';if(moneySection==='Suggestions')return '<button data-moneysection="'+suggestionsFrom+'">'+(suggestionsFrom==='Bills'?'‹ Bills':'‹ My Money')+'</button>'+suggestionsView();if(moneySection==='Plan')return '<button data-moneysection="Income">‹ Income</button>'+planCheckView();if(moneySection==='Income')return back+paycheckView()+'<details><summary>Edit budget income</summary>'+form('income',field('amount','Budget income','number'),'Set income')+'</details>';if(moneySection==='Bills')return (debtPayReturn?'<button data-moneysection="Debt">‹ Back to Debt</button>':back)+'<h2>Payday priorities</h2>'+billSummary()+selectedBillRemovalView()+datedPaymentPlansView()+'<button data-moneysection="Suggestions" data-suggestions-from="Bills">💡 Bill payment suggestions</button><button id="add-bill-button" type="button" aria-expanded="false" aria-controls="add-bill-form">＋ Add bill</button><div id="add-bill-form" hidden>'+form('bill',field('name','Bill name')+field('amount','Amount','number')+field('date','Due date','date')+recurrenceFields()+billAccountFundingFields()+billPayFields()+plannerStyleFields(),'Save new bill')+'</div>'+unpaidBillsView()+paidBillsView();if(moneySection==='Savings')return back+savingsView()+familySavingsGoalsView();if(moneySection==='Achievements')return back+achievements();if(moneySection==='Debt')return back+debtView();if(moneySection==='Spending')return back+'<h2>Spending</h2>'+manualAccountsView();return moneyOverview()}
-document.addEventListener('click',e=>{let b=e.target.closest('[data-moneysection]');if(b){debtPayReturn=false;if(b.dataset.moneysection==='Suggestions'){suggestionsFrom=b.dataset.suggestionsFrom||'Overview';suggestionMode=suggestionsFrom==='Bills'?'priority':'split'}moneySection=b.dataset.moneysection;render();window.scrollTo(0,0)}if(e.target.closest('[data-page="Money"]')){moneySection='Overview';render()}if(e.target.closest('[data-pickcheck]')){selectedCheck=Number(e.target.closest('[data-pickcheck]').dataset.pickcheck);moneySection='Plan';render();window.scrollTo(0,0)}});
+document.addEventListener('click',e=>{let b=e.target.closest('[data-moneysection]');if(b){page='Money';debtPayReturn=false;if(b.dataset.moneysection==='Suggestions'){suggestionsFrom=b.dataset.suggestionsFrom||'Overview';suggestionMode=suggestionsFrom==='Bills'?'priority':'split'}moneySection=b.dataset.moneysection;render();window.scrollTo(0,0)}if(e.target.closest('[data-page="Money"]')){moneySection='Overview';render()}if(e.target.closest('[data-pickcheck]')){selectedCheck=Number(e.target.closest('[data-pickcheck]').dataset.pickcheck);moneySection='Plan';render();window.scrollTo(0,0)}});
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-open-debt-bill]');
   if(!button)return;
@@ -6003,8 +6016,8 @@ document.addEventListener('keydown',event=>{
   if(event.key==='Enter'&&event.target.id==='peach-search-input'&&peachSearchCurrent.length){event.preventDefault();openPeachSearchResult(peachSearchCurrent[0]);}
 });
 
-function render(){clearChoreVideoLinks();renewBills();renewChecks();applySchedules();syncChoreRotations();document.body.dataset.textsize=s.textsize||'System default';let h='';if(page==='Home'){h=home()}
-if(page==='Money'){h=moneyView()}
+function render(){let billsViewError=null;try{clearChoreVideoLinks();renewBills();renewChecks();applySchedules();syncChoreRotations()}catch(error){if(page!=='Money'||moneySection!=='Bills')throw error;billsViewError=error}document.body.dataset.textsize=s.textsize||'System default';let h='';if(page==='Home'){h=home()}
+if(page==='Money'){if(moneySection==='Bills'){try{if(billsViewError)throw billsViewError;h=moneyView()}catch(error){h=billsRenderFallback(error)}}else h=moneyView()}
 if(page==='Calendar'){h=calendarView()}
 if(page==='Chores')h=choreChart()+(groceryNotice?'<p role="status">'+esc(groceryNotice)+'</p>':'');
 if(page==='Meals')h=mealPlanView()+(groceryNotice?'<p role="status">'+esc(groceryNotice)+'</p>':'');
